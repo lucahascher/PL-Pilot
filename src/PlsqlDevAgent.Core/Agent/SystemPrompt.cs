@@ -77,11 +77,12 @@ namespace PlsqlDevAgent.Agent
 - After changing local files, list the files you changed.";
 
         /// <summary>
-        /// Base prompt (built-in or the user's version) + tool rules + company rules + AGENTS.md + personal instructions.
+        /// Base prompt (built-in or the user's version) + tool rules + skills + company rules + AGENTS.md + personal instructions.
         /// The system prompt is kept stable for the whole conversation (so the LLM server can reuse its
         /// prompt cache); the changing IDE state is sent with every user message instead.
         /// </summary>
-        public static string Build(AgentConfig cfg, bool hasFileTools, DatabaseInfo database = null, string mcpSection = null)
+        /// <param name="cachedSkills">Use the skills as last read instead of reading their folders (callers on the UI thread).</param>
+        public static string Build(AgentConfig cfg, bool hasFileTools, DatabaseInfo database = null, string mcpSection = null, bool cachedSkills = false)
         {
             var sb = new StringBuilder();
             sb.Append(string.IsNullOrWhiteSpace(cfg.SystemPromptOverride) ? DefaultBasePrompt : cfg.SystemPromptOverride.Trim());
@@ -94,8 +95,9 @@ namespace PlsqlDevAgent.Agent
                 sb.Append('\n').Append(ProjectFolderRules).Append('\n');
             if (database != null) sb.Append('\n').Append(database.PromptSection());
             if (!string.IsNullOrWhiteSpace(mcpSection)) sb.Append('\n').Append(mcpSection.TrimEnd()).Append('\n');
+            if (SkillsLoader.PromptSection(cachedSkills ? SkillsLoader.Cached(cfg) : SkillsLoader.Available(cfg)) is string skills) sb.Append('\n').Append(skills);
 
-            var rules = RulesLoader.Load(cfg).Where(r => !string.IsNullOrWhiteSpace(r.Text)).ToList();
+            var rules = cfg.CompanyRulesEnabled ? RulesLoader.Load(cfg).Where(r => !string.IsNullOrWhiteSpace(r.Text)).ToList() : new List<RulesLoader.RuleFile>();
             if (rules.Count > 0)
             {
                 sb.Append("\n# Company rules (mandatory)\n")

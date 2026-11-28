@@ -307,7 +307,8 @@ namespace PlsqlDevAgent.UI
                         ["lang"] = L.Lang,
                         ["version"] = typeof(ChatForm).Assembly.GetName().Version.ToString(3),
                         ["defaultPrompt"] = SystemPrompt.DefaultBasePrompt,
-                        ["needsSetup"] = !File.Exists(AgentConfig.FilePath),
+                        // the team settings may already name the server and the model
+                        ["needsSetup"] = !File.Exists(AgentConfig.FilePath) && string.IsNullOrWhiteSpace(_config.Model),
                         ["config"] = _config.ToUiJson(),
                         ["commands"] = CommandsJson(),
                         ["prompts"] = new JArray(PromptHistory.Texts(_config)),
@@ -318,6 +319,7 @@ namespace PlsqlDevAgent.UI
                     _pending.Clear();
                     Post(TransactionJson(), false);
                     UpdateContext();
+                    RefreshSkillCommands();
                     break;
 
                 case "window_exclude":
@@ -563,6 +565,85 @@ namespace PlsqlDevAgent.UI
                     SaveSettings((JObject)msg["config"]);
                     break;
 
+                case "skills_info":
+                    PostSkills((JObject)msg["config"], (int?)msg["seq"] ?? 0);
+                    break;
+
+                case "browse_skills":
+                    var currentSkills = (string)msg["current"];
+                    MainThread.Post(() =>
+                    {
+                        var first = (currentSkills ?? "").Split(';').Select(RulesLoader.Expand).FirstOrDefault(Directory.Exists);
+                        using (var dlg = new FolderBrowserDialog { Description = L.T("Folder with skills (one sub folder with a SKILL.md per skill)"), SelectedPath = first ?? "" })
+                        {
+                            if (dlg.ShowDialog(this) == DialogResult.OK)
+                                Post(new JObject { ["type"] = "skills_path", ["path"] = dlg.SelectedPath }, false);
+                        }
+                    });
+                    break;
+
+                case "new_skill":
+                    var newSkillCfg = _config.Clone();
+                    if (msg["config"] is JObject newSkillUi) newSkillCfg.UpdateFromUi(newSkillUi);
+                    Post(new JObject
+                    {
+                        ["type"] = "skill_file", ["path"] = null, ["dir"] = SkillsLoader.NewSkillDir(newSkillCfg),
+                        ["text"] = L.German ? SkillsLoader.TemplateDe : SkillsLoader.Template,
+                    }, false);
+                    break;
+
+                case "load_skill_file":
+                    var skillPath = (string)msg["path"] ?? "";
+                    Task.Run(() =>
+                    {
+                        try
+                        {
+                            if (!Path.GetFileName(skillPath).Equals(SkillsLoader.FileName, StringComparison.OrdinalIgnoreCase)) throw new IOException(L.T("Not a skill file."));
+                            Post(new JObject { ["type"] = "skill_file", ["path"] = skillPath, ["text"] = TextFile.Read(skillPath, out _) }, false);
+                        }
+                        catch (Exception ex)
+                        {
+                            Post(new JObject { ["type"] = "skill_saved", ["ok"] = false, ["error"] = L.T("Could not read {0}: {1}", skillPath, ex.Message) }, false);
+                        }
+                    });
+                    break;
+
+                case "save_skill_file":
+                    var saveSkillPath = (string)msg["path"];
+                    var saveSkillDir = (string)msg["dir"];
+                    var skillText = (string)msg["text"] ?? "";
+                    Task.Run(() =>
+                    {
+                        try
+                        {
+                            if (saveSkillPath != null && !Path.GetFileName(saveSkillPath).Equals(SkillsLoader.FileName, StringComparison.OrdinalIgnoreCase))
+                                throw new IOException(L.T("Not a skill file."));
+                            var saved = SkillsLoader.Save(saveSkillPath, saveSkillDir, skillText);
+                            Log.Info("Skill saved: " + saved);
+                            _session.UpdateConfig(_config); // the skill list of the system prompt is rebuilt with the next message
+                            Post(new JObject { ["type"] = "skill_saved", ["ok"] = true, ["path"] = saved }, false);
+                            RefreshSkillCommands();
+                        }
+                        catch (Exception ex)
+                        {
+                            Post(new JObject { ["type"] = "skill_saved", ["ok"] = false, ["error"] = ex.Message }, false);
+                        }
+                    });
+                    break;
+
+                case "open_skill_folder":
+                    var skillDir = (string)msg["path"] ?? "";
+                    if (Directory.Exists(skillDir)) Process.Start("explorer.exe", "\"" + skillDir + "\"");
+                    break;
+
+                case "export_settings":
+                    ExportSettings((JObject)msg["config"]);
+                    break;
+
+                case "import_settings":
+                    ImportSettings((JObject)msg["config"]);
+                    break;
+
                 case "detect_context":
                     DetectContext((JObject)msg["config"]);
                     break;
@@ -640,6 +721,14 @@ namespace PlsqlDevAgent.UI
                 var name = mcpCommand.Groups[1].Value;
                 var mcpArgs = mcpCommand.Groups[3].Success ? mcpCommand.Groups[3].Value.Trim() : "";
                 expand = ct => _session.Mcp.ExpandPromptCommandAsync(name, mcpArgs, ct);
+                cmd = null;
+            }
+            // a skill: its instructions are read in the background (the folder may be on a network share)
+            if (cmd != null && cmd.Kind == "skill")
+            {
+                var skillCommand = cmd;
+                var skillArgs = args;
+                expand = ct => Task.Run(() => Commands.Expand(skillCommand, skillArgs), ct);
                 cmd = null;
             }
             var llmText = cmd != null && expand == null ? Commands.Expand(cmd, args) : text;
@@ -1137,6 +1226,8 @@ namespace PlsqlDevAgent.UI
             bool historySwitchedOff = _config.SaveChatHistory && !cfg.SaveChatHistory;
             cfg.Save();
             _config = cfg;
+            SkillsLoader.Invalidate();
+            RefreshSkillCommands();
             // apply the local data settings right away (history off: saved chats and prompts are deleted)
             Task.Run(() => LocalData.Cleanup(cfg));
             if (historySwitchedOff)
@@ -1283,6 +1374,141 @@ namespace PlsqlDevAgent.UI
             Post(new JObject { ["type"] = "settings", ["config"] = _config.ToUiJson(), ["defaultPrompt"] = SystemPrompt.DefaultBasePrompt }, false);
             PostMcpTeam(_config.McpConfigPath); // then the state of the servers
             PostRulesInfo(_config.CompanyRulesPath);
+            PostSkills(null);
+            PostTeamSettings();
+        }
+
+        /// <summary>
+        /// The skills for the settings page, with the folders as currently shown there (read in the background);
+        /// <paramref name="seq"/> is echoed so the page can drop answers to older requests.
+        /// </summary>
+        private void PostSkills(JObject ui, int seq = 0)
+        {
+            var cfg = _config.Clone();
+            if (ui != null) cfg.UpdateFromUi(ui);
+            Task.Run(() =>
+            {
+                var items = new JArray();
+                var remote = new List<RemoteSkills.Mirror>();
+                try
+                {
+                    // skills of a web server are downloaded again, so that the page shows the current state
+                    foreach (var s in SkillsLoader.Load(cfg, refreshRemote: true, remote: remote))
+                        items.Add(new JObject
+                        {
+                            ["name"] = s.Name, ["description"] = s.Description, ["file"] = s.File, ["dir"] = s.Dir,
+                            ["source"] = s.Source, ["origin"] = s.Origin, ["error"] = s.Error, ["replacedBy"] = s.ReplacedBy, ["enabled"] = s.Enabled,
+                        });
+                }
+                catch (Exception ex) { Log.Warn("Skills for the settings: " + ex.Message); }
+                Post(new JObject
+                {
+                    ["type"] = "skills_list", ["seq"] = seq, ["items"] = items, ["personalDir"] = SkillsLoader.PersonalSkillsDir, ["pluginDir"] = SkillsLoader.PluginSkillsDir,
+                    ["remote"] = new JArray(remote.Select(m => m.Describe())),
+                }, false);
+            });
+        }
+
+        /// <summary>Reads the skills in the background and sends the slash commands again (skills are commands, too).</summary>
+        private void RefreshSkillCommands()
+        {
+            var cfg = _config;
+            Task.Run(() =>
+            {
+                try { SkillsLoader.Available(cfg); }
+                catch (Exception ex) { Log.Warn("Reading the skills failed: " + ex.Message); }
+                if (_ready) Post(new JObject { ["type"] = "commands", ["items"] = CommandsJson() }, false);
+            });
+        }
+
+        /// <summary>Which team settings file applies (settings page, section Team Settings).</summary>
+        private void PostTeamSettings()
+        {
+            Task.Run(() =>
+            {
+                var team = AgentConfig.LoadTeam();
+                Post(new JObject
+                {
+                    ["type"] = "team_settings", ["path"] = team.Path, ["exists"] = team.Exists, ["count"] = team.Count, ["error"] = team.Error,
+                    ["keys"] = new JArray(team.Values?.Properties().Select(p => p.Name) ?? Enumerable.Empty<string>()),
+                }, false);
+            });
+        }
+
+        /// <summary>Test hook: the next file dialog of Export / Import returns this path without being shown.</summary>
+        public static string FileDialogPathForTest;
+
+        private static string TakeTestPath()
+        {
+            var path = FileDialogPathForTest;
+            FileDialogPathForTest = null;
+            return path;
+        }
+
+        /// <summary>Saves the settings as shown in the page as a file for colleagues (without personal values and secrets).</summary>
+        private void ExportSettings(JObject ui)
+        {
+            var cfg = _config.Clone();
+            if (ui != null) cfg.UpdateFromUi(ui);
+            MainThread.Post(() =>
+            {
+                var path = TakeTestPath();
+                if (path == null)
+                {
+                    using (var dlg = new SaveFileDialog
+                    {
+                        Title = L.T("Export settings"),
+                        Filter = "JSON (*.json)|*.json|All files (*.*)|*.*",
+                        FileName = AgentConfig.TeamFileName,
+                        OverwritePrompt = true,
+                    })
+                    {
+                        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                        path = dlg.FileName;
+                    }
+                }
+                try
+                {
+                    var json = cfg.ToShareableJson();
+                    File.WriteAllText(path, json.ToString(Formatting.Indented), new System.Text.UTF8Encoding(false));
+                    Log.Info($"Settings exported ({json.Count} values): {path}");
+                    Post(new JObject { ["type"] = "settings_exported", ["ok"] = true, ["path"] = path, ["count"] = json.Count }, false);
+                }
+                catch (Exception ex)
+                {
+                    Post(new JObject { ["type"] = "settings_exported", ["ok"] = false, ["error"] = L.T("Could not save {0}: {1}", path, ex.Message) }, false);
+                }
+            });
+        }
+
+        /// <summary>Fills the settings page with the values of a settings file (saved only when the user clicks Save).</summary>
+        private void ImportSettings(JObject ui)
+        {
+            var cfg = _config.Clone();
+            if (ui != null) cfg.UpdateFromUi(ui);
+            MainThread.Post(() =>
+            {
+                var path = TakeTestPath();
+                if (path == null)
+                {
+                    using (var dlg = new OpenFileDialog { Title = L.T("Import settings"), Filter = "JSON (*.json)|*.json|All files (*.*)|*.*" })
+                    {
+                        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                        path = dlg.FileName;
+                    }
+                }
+                try
+                {
+                    var values = AgentConfig.ParseSettings(File.ReadAllText(path, System.Text.Encoding.UTF8));
+                    var imported = cfg.WithImported(values, out int count);
+                    Log.Info($"Settings imported ({count} values) from {path}");
+                    Post(new JObject { ["type"] = "settings_imported", ["ok"] = true, ["path"] = path, ["count"] = count, ["config"] = imported.ToUiJson() }, false);
+                }
+                catch (Exception ex)
+                {
+                    Post(new JObject { ["type"] = "settings_imported", ["ok"] = false, ["error"] = L.T("Could not read {0}: {1}", path, ex.Message) }, false);
+                }
+            });
         }
 
         /// <summary>Which rule files are loaded (computed in the background: a network share may be slow).</summary>

@@ -197,7 +197,7 @@ namespace PlsqlDevAgent.Harness
                     if (!string.IsNullOrEmpty(only))
                         await (Task)GetType().GetMethod(only, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(this, null);
                     else if (PlsqlDevAgent.Util.L.German) await GermanChecks();
-                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); }
+                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); }
                 }
 
                 var transcript = await chat.ExecuteScriptAsync("document.getElementById('messages').innerText");
@@ -870,6 +870,283 @@ namespace PlsqlDevAgent.Harness
         }
 
         /// <summary>
+        /// Skills (folders with a SKILL.md: listed in the system prompt, load_skill, /name, switched off one by one or all),
+        /// the switch for the company rules, and sharing the settings (export, import, team settings.json as defaults).
+        /// </summary>
+        private async Task SkillsAndTeamSettingsChecks()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "plsqldevagent-harness-data", "skills-test");
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            var skillsDir = Path.Combine(root, "team-skills");
+            Directory.CreateDirectory(Path.Combine(skillsDir, "release-check", "examples"));
+            File.WriteAllText(Path.Combine(skillsDir, "release-check", "SKILL.md"),
+                "---\nname: release-check\ndescription: >\n  Checks a release script against the team's\n  deployment rules. Use it for SKILLTEST requests.\n---\n\n# Release check\nSKILL-BODY-42: read examples/good.sql first.\n");
+            File.WriteAllText(Path.Combine(skillsDir, "release-check", "examples", "good.sql"), "-- GOOD-EXAMPLE-7\nwhenever sqlerror exit failure rollback\n");
+            Directory.CreateDirectory(Path.Combine(skillsDir, "broken"));
+            File.WriteAllText(Path.Combine(skillsDir, "broken", "SKILL.md"), "---\nname: Bad Name!\ndescription: broken\n---\nx");
+            File.WriteAllText(Path.Combine(root, "secret.txt"), "SECRET-OUTSIDE");
+            await NewChat();
+
+            // a skills folder in the settings
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(800);
+            Check("skills and company rules are switched on by default",
+                await Js("document.getElementById('SkillsEnabled').checked + ',' + document.getElementById('CompanyRulesEnabled').checked") == "true,true");
+            await Js("(() => { const sp = document.getElementById('SkillsPath'); sp.value = " + JsonConvert.SerializeObject(skillsDir) + "; sp.dispatchEvent(new Event('change')); })()");
+            await Task.Delay(1200);
+            var list = await Js("document.getElementById('skillsList').innerText");
+            Check("the settings list the skills of the folder, the invalid one marked: " + list.Replace("\n", " | "),
+                list.Contains("release-check") && list.Contains("Checks a release script against the team's deployment rules") && list.Contains("invalid name"));
+            await ScreenshotAsync(_chat, Path.Combine(_autoTestDir, "settings-skills.png"));
+
+            // a new skill from the template
+            await Js("document.getElementById('btnNewSkill').click()");
+            await Task.Delay(600);
+            Check("New Skill opens the editor with the template", (await Js("document.getElementById('edText').value")).Contains("name: release-script")
+                && (await Js("document.getElementById('edInfo').textContent")).Contains(skillsDir));
+            await Js("(() => { document.getElementById('edText').value = '---\\nname: harness-new\\ndescription: Created in the harness.\\n---\\nNEW-SKILL-BODY'; document.getElementById('edSave').click(); })()");
+            await Task.Delay(1200);
+            Check("the new skill is saved in a folder named after it and listed", File.Exists(Path.Combine(skillsDir, "harness-new", "SKILL.md"))
+                && (await Js("document.getElementById('skillsList').innerText")).Contains("harness-new"));
+            await Js("document.getElementById('btnNewSkill').click()");
+            await Task.Delay(600);
+            await Js("(() => { document.getElementById('edText').value = '---\\nname: harness-new\\ndescription: again\\n---\\nx'; document.getElementById('edSave').click(); })()");
+            await Task.Delay(800);
+            Check("a second skill of the same name is refused", (await Js("document.getElementById('edInfo').textContent")).Contains("already exists"));
+            await Js("document.getElementById('edCancel').click()");
+            Directory.Delete(Path.Combine(skillsDir, "harness-new"), true);
+            await Js("document.getElementById('btnSaveSettings').click()");
+            await Task.Delay(1000);
+
+            await SendAndWait("Answer briefly: which skills?");
+            var sys = MockLlmServer.LastSystemPrompt;
+            Check("the system prompt lists the skill (name and folded description), not its instructions",
+                sys.Contains("# Skills") && sys.Contains("- release-check: Checks a release script against the team's deployment rules. Use it for SKILLTEST requests.")
+                && !sys.Contains("SKILL-BODY-42") && !sys.Contains("Bad Name"));
+            Check("load_skill is offered", MockLlmServer.LastRequestToolsJson.Contains("\"load_skill\""));
+
+            await SendAndWait("TOOL: load_skill {\"name\":\"release-check\"}");
+            var result = LastToolResult();
+            Check("load_skill returns the instructions and names the other files: " + result.Replace("\n", " | "),
+                result.StartsWith("<skill name=\"release-check\">") && result.Contains("SKILL-BODY-42") && result.Contains("examples/good.sql") && !result.Contains("description:"));
+            await SendAndWait("TOOL: load_skill {\"name\":\"release-check\",\"file\":\"examples/good.sql\"}");
+            Check("load_skill reads a file of the skill", LastToolResult().Contains("GOOD-EXAMPLE-7"));
+            await SendAndWait("TOOL: load_skill {\"name\":\"release-check\",\"file\":\"../../secret.txt\"}");
+            Check("load_skill refuses a file outside the skill's folder", LastToolResult().Contains("outside the folder") && !LastToolResult().Contains("SECRET-OUTSIDE"));
+            await SendAndWait("TOOL: load_skill {\"name\":\"nope\"}");
+            Check("an unknown skill: the available ones are named", LastToolResult().Contains("Available skills: release-check"));
+
+            // /name starts the skill
+            Check("the skill is offered after /", (await Popup("/release")).Contains("release-check"));
+            await SendAndWait("/release-check Answer briefly: check release 12");
+            var user = MockLlmServer.LastUserContent;
+            Check("/release-check sends the instructions with the request", user.Contains("[The user started the skill \"release-check\"") && user.Contains("SKILL-BODY-42") && user.Contains("check release 12"));
+            var shown = await Js("[...document.querySelectorAll('.msg.user')].pop().innerText");
+            Check("the chat shows the command as typed, not the instructions", shown.Contains("/release-check") && !shown.Contains("SKILL-BODY-42"));
+
+            // one skill switched off, then all skills
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(1500);
+            await Js("document.querySelector('#skillsList .sk-on[data-name=\"release-check\"]').click(); document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(1000);
+            Check("the switched off skill is saved", AgentConfig.Load().DisabledSkills.Contains("release-check"));
+            await SendAndWait("Answer briefly: skills off?");
+            Check("a switched off skill is not listed, load_skill is not offered",
+                !MockLlmServer.LastSystemPrompt.Contains("release-check") && !MockLlmServer.LastRequestToolsJson.Contains("\"load_skill\""));
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(1500);
+            await Js("document.querySelector('#skillsList .sk-on[data-name=\"release-check\"]').click(); document.getElementById('SkillsEnabled').click(); document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(1000);
+            var saved = AgentConfig.Load();
+            Check("switched on again, all skills off", saved.DisabledSkills.Count == 0 && !saved.SkillsEnabled);
+            await SendAndWait("Answer briefly: all skills off?");
+            Check("skills off: no skills section, no load_skill", !MockLlmServer.LastSystemPrompt.Contains("# Skills") && !MockLlmServer.LastRequestToolsJson.Contains("\"load_skill\""));
+
+            // company rules switched off and on
+            var rulesFile = Path.Combine(root, "rules.md");
+            File.WriteAllText(rulesFile, "# Rules\n- RULE-SWITCH-9: packages start with PKG_.");
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(800);
+            await Js("document.getElementById('SkillsEnabled').click(); document.getElementById('SkillsPath').value = ''; document.getElementById('CompanyRulesPath').value = " + JsonConvert.SerializeObject(rulesFile) +
+                     "; document.getElementById('CompanyRulesEnabled').click(); document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(1000);
+            await SendAndWait("Answer briefly: rules off?");
+            Check("company rules switched off: not in the system prompt", !AgentConfig.Load().CompanyRulesEnabled && !MockLlmServer.LastSystemPrompt.Contains("RULE-SWITCH-9"));
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(800);
+            await Js("document.getElementById('CompanyRulesEnabled').click(); document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(1000);
+            await SendAndWait("Answer briefly: rules on?");
+            Check("company rules switched on: in the system prompt", MockLlmServer.LastSystemPrompt.Contains("RULE-SWITCH-9"));
+
+            // export: the settings as shown, without secrets and personal values
+            var exportFile = Path.Combine(root, "exported.json");
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(800);
+            ChatForm.FileDialogPathForTest = exportFile;
+            await Js("document.getElementById('ApiKey').value = 'secret-key-1'; document.getElementById('ProtectedConnections').value = '*PROD*;*TEST1*'; " +
+                     "document.getElementById('MaxSteps').value = '33'; document.getElementById('btnExportSettings').click();");
+            await Task.Delay(1000);
+            var exportText = File.Exists(exportFile) ? File.ReadAllText(exportFile) : "{}";
+            var exported = Newtonsoft.Json.Linq.JObject.Parse(exportText);
+            Check("export: the changed values, nothing built-in, no secrets or personal values: " + string.Join(",", exported.Properties().Select(p => p.Name)),
+                (string)exported["ProtectedConnections"] == "*PROD*;*TEST1*" && (int?)exported["MaxSteps"] == 33 && (string)exported["CompanyRulesPath"] == rulesFile
+                && exported["Temperature"] == null && exported["ApiKeyProtected"] == null && exported["ApiKey"] == null && !exportText.Contains("secret-key-1")
+                && exported["WindowX"] == null && exported["ConfigFormat"] == null && exported["ChatCompletionsUrl"] == null);
+            Check("export result shown", (await Js("document.getElementById('shareResult').textContent")).Contains("Exported") && AgentConfig.Load().MaxSteps != 33);
+
+            // import: fills the page, saved only with Save; personal values in the file are ignored
+            var importFile = Path.Combine(root, "import.json");
+            File.WriteAllText(importFile, "// settings of the team\n{ \"MaxQueryRows\": 77, \"ApiKeyProtected\": \"plain:stolen\", \"WindowX\": 5, \"UseDbaViews\": true }");
+            ChatForm.FileDialogPathForTest = importFile;
+            await Js("document.getElementById('btnImportSettings').click()");
+            await Task.Delay(1000);
+            Check("import fills the page: " + await Js("document.getElementById('shareResult').textContent"),
+                await Js("document.getElementById('MaxQueryRows').value") == "77" && await Js("document.getElementById('UseDbaViews').checked + ''") == "true"
+                && (await Js("document.getElementById('shareResult').textContent")).Contains("Imported 2 setting(s)") && await Js("document.getElementById('ApiKey').value") != "stolen"
+                && AgentConfig.Load().MaxQueryRows != 77);
+            File.WriteAllText(importFile, "{ \"foo\": 1 }");
+            ChatForm.FileDialogPathForTest = importFile;
+            await Js("document.getElementById('btnImportSettings').click()");
+            await Task.Delay(800);
+            Check("a file without PL/Pilot settings is refused", (await Js("document.getElementById('shareResult').textContent")).Contains("does not contain PL/Pilot settings"));
+            await Js("document.getElementById('CompanyRulesPath').value = ''; document.getElementById('UseDbaViews').checked = false; document.getElementById('btnCancelSettings').click();");
+
+            // team settings.json: the defaults of every user; config.json keeps only the own changes
+            var cfgPath = AgentConfig.FilePath;
+            var backup = File.ReadAllText(cfgPath);
+            var teamFile = Path.Combine(root, "settings.json");
+            File.WriteAllText(teamFile, "{ \"MaxSteps\": 33, \"UseDbaViews\": true, \"WindowX\": 5, \"ApiKeyProtected\": \"plain:team-key\", \"MaxQueryRows\": \"many\" }");
+            Environment.SetEnvironmentVariable("PLSQLDEVAGENT_TEAM_SETTINGS", teamFile);
+            try
+            {
+                var c = AgentConfig.Load();
+                Check("team settings are the defaults; personal values and a wrong value in the team file are ignored",
+                    c.MaxSteps == 33 && c.UseDbaViews && c.WindowX != 5 && c.ApiKey != "team-key" && c.MaxQueryRows == new AgentConfig().MaxQueryRows);
+                c.Save();
+                var own = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(cfgPath));
+                Check("config.json keeps only the own changes", own["MaxSteps"] == null && own["UseDbaViews"] == null && (int?)own["ConfigFormat"] == 2 && own["BaseUrl"] != null);
+                c.MaxSteps = 40; // the built-in default, but not the team's
+                c.ApiKey = "own-key-123";
+                c.Save();
+                var reloaded = AgentConfig.Load();
+                Check("an own value equal to the built-in default still beats the team's; the own API key stays (encrypted)",
+                    reloaded.MaxSteps == 40 && reloaded.ApiKey == "own-key-123" && !File.ReadAllText(cfgPath).Contains("own-key-123"));
+                var legacy = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(cfgPath));
+                legacy.Remove("ConfigFormat");
+                legacy["UseDbaViews"] = false;
+                legacy["MaxSteps"] = 40;
+                legacy["MaxQueryRows"] = 150;
+                File.WriteAllText(cfgPath, legacy.ToString());
+                var l = AgentConfig.Load();
+                Check("config.json of an older version: its built-in values follow the team, changed ones stay", l.UseDbaViews && l.MaxSteps == 33 && l.MaxQueryRows == 150);
+                await Js("document.getElementById('btnSettings').click()");
+                await Task.Delay(1000);
+                var teamInfo = await Js("document.getElementById('teamInfo').textContent");
+                Check("the settings name the team file and its values: " + teamInfo, teamInfo.Contains("Team settings in use") && teamInfo.Contains(teamFile) && teamInfo.Contains("MaxSteps") && !teamInfo.Contains("WindowX"));
+                await Js("document.getElementById('btnCancelSettings').click()");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("PLSQLDEVAGENT_TEAM_SETTINGS", null);
+                File.WriteAllText(cfgPath, backup);
+            }
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(800);
+            Check("without a team file the settings say so", (await Js("document.getElementById('teamInfo').textContent")).Contains("No team settings"));
+            await Js("document.getElementById('CompanyRulesPath').value = ''; document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(800);
+        }
+
+        private static MockSkillsServer _skillsWeb;
+
+        /// <summary>
+        /// Skills from a web server (entries of the setting Skills that are URLs): a zip, an index and a single SKILL.md, the
+        /// local copy while the server is down, refused paths (index and zip), access denied and a missing file.
+        /// </summary>
+        private async Task RemoteSkillsChecks()
+        {
+            if (_skillsWeb == null) { _skillsWeb = new MockSkillsServer(18767); _skillsWeb.Start(); }
+            var web = _skillsWeb;
+            web.Files["/pack/skills.zip"] = MockSkillsServer.Zip(
+                ("repo-main/README.md", "# the repository"),
+                ("repo-main/skills/zip-skill/SKILL.md", "---\nname: zip-skill\ndescription: From the zip. Use it for ZIPTEST.\n---\nZIP-BODY-1"),
+                ("repo-main/skills/zip-skill/ref/notes.md", "ZIP-REF-2"));
+            web.Text("/idx/skills.json", "{ \"files\": [\"index-skill/SKILL.md\", \"index-skill/examples/a b.sql\"] }");
+            web.Text("/idx/index-skill/SKILL.md", "---\nname: index-skill\ndescription: From the index.\n---\nINDEX-BODY-3");
+            web.Text("/idx/index-skill/examples/a%20b.sql", "-- INDEX-EXAMPLE-4");
+            web.Text("/single/SKILL.md", "---\nname: single-skill\ndescription: A single file.\n---\nSINGLE-BODY-5");
+            web.Text("/bad/skills.json", "{ \"files\": [\"../evil.md\"] }");
+            web.Files["/slip/skills.zip"] = MockSkillsServer.Zip(("../../evil-zip.txt", "EVIL"), ("ok/SKILL.md", "---\nname: ok\ndescription: x\n---\n"));
+            web.Unauthorized.Add("/private/skills.zip");
+            var cacheRoot = Path.Combine(Path.GetDirectoryName(AgentConfig.FilePath), "skills-cache");
+            if (Directory.Exists(cacheRoot)) Directory.Delete(cacheRoot, true);
+            await NewChat();
+
+            async Task<string> SetSkillsPath(string value)
+            {
+                await Js("(() => { const sp = document.getElementById('SkillsPath'); sp.value = " + JsonConvert.SerializeObject(value) + "; sp.dispatchEvent(new Event('change')); })()");
+                for (int i = 0; i < 40 && (await Js("document.getElementById('skillsInfo').textContent")).StartsWith("Reading"); i++) await Task.Delay(250);
+                return await Js("document.getElementById('skillsInfo').textContent");
+            }
+
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(800);
+            var info = await SetSkillsPath(web.Url("/pack/skills.zip") + "; " + web.Url("/idx/skills.json") + "; " + web.Url("/single/SKILL.md"));
+            var list = await Js("document.getElementById('skillsList').innerText");
+            Check("skills of three web addresses (zip, index, single SKILL.md) are listed as web server skills: " + list.Replace("\n", " | "),
+                list.Contains("zip-skill") && list.Contains("index-skill") && list.Contains("single-skill") && list.Contains("Web server") && !list.Contains("Edit"));
+            Check("each address shows its state: " + info.Replace("\n", " | "), info.Split('\n').Count(l => l.Contains("downloaded now")) == 3);
+            Check("the local copy is kept in skills-cache", Directory.Exists(cacheRoot) && Directory.EnumerateFiles(cacheRoot, "SKILL.md", SearchOption.AllDirectories).Count() == 3);
+            await Js("document.getElementById('btnSaveSettings').click()");
+            await Task.Delay(1000);
+            await SendAndWait("Answer briefly: web skills?");
+            var sys = MockLlmServer.LastSystemPrompt;
+            Check("the system prompt lists the skills of the web server", sys.Contains("- zip-skill: From the zip.") && sys.Contains("- index-skill: From the index.") && sys.Contains("- single-skill: A single file."));
+            await SendAndWait("TOOL: load_skill {\"name\":\"zip-skill\",\"file\":\"ref/notes.md\"}");
+            Check("load_skill reads another file of a zipped skill", LastToolResult().Contains("ZIP-REF-2"));
+            await SendAndWait("TOOL: load_skill {\"name\":\"index-skill\",\"file\":\"examples/a b.sql\"}");
+            Check("load_skill reads a file listed in the index (name with a space)", LastToolResult().Contains("INDEX-EXAMPLE-4"));
+
+            // the server is down: the last copy is used
+            web.Down = true;
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(500);
+            for (int i = 0; i < 40 && (await Js("document.getElementById('skillsInfo').textContent")).StartsWith("Reading"); i++) await Task.Delay(250);
+            info = await Js("document.getElementById('skillsInfo').textContent");
+            Check("server down: the settings say so and keep the copy: " + info.Replace("\n", " | "),
+                info.Contains("HTTP 503") && info.Contains("using the copy of") && (await Js("document.getElementById('skillsList').innerText")).Contains("zip-skill"));
+            await Js("document.getElementById('btnCancelSettings').click()");
+            await SendAndWait("TOOL: load_skill {\"name\":\"single-skill\"}");
+            Check("server down: load_skill works from the copy", LastToolResult().Contains("SINGLE-BODY-5"));
+            web.Down = false;
+
+            // refused paths, access denied, missing file
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(800);
+            info = await SetSkillsPath(web.Url("/bad/skills.json") + "; " + web.Url("/slip/skills.zip") + "; " + web.Url("/private/skills.zip") + "; " + web.Url("/missing.zip"));
+            Check("answers to an older skills request are dropped (the page shows the latest)", await Js("String(skillsWanted > 0 && skillsWanted === skillsSeq)") == "true");
+            Check("an index path outside the skills is refused: " + info.Replace("\n", " | "), info.Contains("Refused the path \"../evil.md\""));
+            Check("a zip entry outside the skills is refused and not written", info.Contains("Refused the path \"../../evil-zip.txt\"")
+                && !File.Exists(Path.Combine(Path.GetTempPath(), "evil-zip.txt")) && !File.Exists(Path.Combine(Path.GetDirectoryName(cacheRoot), "evil-zip.txt"))
+                && !Directory.EnumerateFiles(Path.GetTempPath(), "evil-zip.txt", SearchOption.TopDirectoryOnly).Any());
+            Check("access denied names the Windows login setting", info.Contains("HTTP 401") && info.Contains("Send Windows login to skill servers"));
+            Check("a missing file: HTTP 404", info.Contains("HTTP 404"));
+            await Js("document.getElementById('btnNewSkill').click()");
+            await Task.Delay(600);
+            var newInfo = await Js("document.getElementById('edInfo').textContent");
+            Check("with only web addresses, New Skill uses the personal folder: " + newInfo, !newInfo.Contains("http") && newInfo.Contains("skills"));
+            await Js("document.getElementById('edCancel').click()");
+            await Js("document.getElementById('SkillsWindowsLogin').click(); document.getElementById('SkillsPath').value = ''; document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(1000);
+            Check("the Windows login setting is saved", AgentConfig.Load().SkillsWindowsLogin);
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(800);
+            await Js("document.getElementById('SkillsWindowsLogin').click(); document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(800);
+        }
+
+        /// <summary>
         /// The agent loop around the model's habits: a step announced without a tool call, a task list ticked off only at
         /// the end, and a final answer repeated after the last update_tasks.
         /// </summary>
@@ -1152,6 +1429,8 @@ namespace PlsqlDevAgent.Harness
             await Task.Delay(800);
             var settings = await Js("document.getElementById('settings').innerText");
             Check("settings in German", settings.Contains("Anweisungen & Regeln") && settings.Contains("Firmenregeln") && settings.Contains("Geschützte Verbindungen") && settings.Contains("Speichern"));
+            Check("skills, rules switch and team settings in German", settings.Contains("Firmenregeln verwenden") && settings.Contains("Skills verwenden") && settings.Contains("Neuer Skill")
+                && settings.Contains("Team-Einstellungen") && settings.Contains("Exportieren") && settings.Contains("Allen Kollegen dieselbe Grundkonfiguration"));
             await Js("document.getElementById('btnAddMcp').click()");
             var mcpCard = await Js("document.querySelector('#mcpList .mcp-server').innerText");
             Check("MCP settings in German: " + mcpCard.Replace("\n", " | "), settings.Contains("Externe Tools (MCP)") && settings.Contains("MCP-Server hinzufügen")

@@ -68,6 +68,34 @@ file / folder with PL/Pilot Settings -> Company Rules (e.g. a network share).
 Settings -> Company Rules -> Edit... creates a file from a template you can adapt.
 "@ | Set-Content (Join-Path $rulesDir "README.txt") -Encoding UTF8
 
+# Skills shipped with the plug-in: every sub folder with a SKILL.md is a skill the agent can load.
+$skillsDir = Join-Path $managedOut "skills"
+New-Item -ItemType Directory -Force $skillsDir | Out-Null
+@"
+Skills for PL/Pilot
+===================
+
+A skill is a folder with a SKILL.md: a header with name and description, then the instructions
+for one kind of task (e.g. a release script, a review checklist, the way your team writes tests).
+Further files the instructions refer to (examples, references, templates) may sit next to it:
+
+  skills\release-script\SKILL.md
+  skills\release-script\example_install.sql
+
+  ---
+  name: release-script
+  description: Writes the installation script for a release. Use it when the user asks for a release script.
+  ---
+  # Release script
+  1. ...
+
+The agent sees the names and descriptions of all skills and loads one when a request matches it;
+users can also start a skill with /name. Every sub folder of this folder is loaded. Skills can also
+come from a shared folder or an internal web server (PL/Pilot Settings -> Skills: a folder, or the address of
+a zip file, of a skills.json index or of a single SKILL.md), the personal folder %APPDATA%\PlsqlDevAgent\skills
+and .plsqlagent\skills in the project folder. Settings -> Skills -> New Skill... creates one from a template.
+"@ | Set-Content (Join-Path $skillsDir "README.txt") -Encoding UTF8
+
 # Example of a team MCP configuration: renamed to mcp.json (next to the plug-in or on a share) it is loaded.
 # Single-quoted here-string: ${env:...} must stay as written.
 @'

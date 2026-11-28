@@ -1,8 +1,8 @@
 <div align="center">
 
-# PL/Pilot
+# PL/Pilot — AI agent for PL/SQL Developer
 
-**An AI coding agent that works inside PL/SQL Developer.**
+**An AI coding agent plug-in that works inside PL/SQL Developer, for Oracle SQL and PL/SQL.**
 
 It reads and edits your editor windows, explores the data dictionary, runs queries, compiles PL/SQL and
 fixes compile errors — and asks you before every change.
@@ -67,6 +67,10 @@ It was written for locked-down company PCs: it installs **without administrator 
 - **Reaches your other systems.** Connect MCP servers over HTTP — e.g. the ticket system or version
   control — and the agent reads the ticket and the commit history before it goes into the packages. Tools
   that change something there ask first, like every other change.
+- **Skills.** Your team's know-how for recurring tasks (release scripts, review checklists, test conventions) as
+  skills in the common `SKILL.md` format: the agent loads one when a request matches it, or you start it with `/name`.
+- **One configuration for the team.** Export your settings and ship them as `settings.json` with the plug-in: every
+  colleague starts with the same server, model, rules, skills and safety settings, and keeps their own changes.
 - **Fits company rules.** Shared team rules (e.g. naming conventions on a network share), `AGENTS.md`
   per project, an option to query `DBA_` instead of `ALL_` dictionary views, no parallel execution on small
   development databases, HTTPS with the Windows
@@ -85,7 +89,7 @@ It was written for locked-down company PCs: it installs **without administrator 
 
 ### Install (no admin rights needed)
 
-1. Download `PLPilot.zip` from the [latest release](https://github.com/xZeenos/PL-Agent/releases/latest)
+1. Download `PLPilot.zip` from the [latest release](https://github.com/lucahascher/PL-Pilot/releases/latest)
    (or [build it yourself](#building-from-source)) and extract it.
 2. Run the installer for your user:
    ```powershell
@@ -127,7 +131,8 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
 - **Ask about code:** select code and use *Ask about Selection*, or right-click in an editor → *Ask PL/Pilot*;
   right-click an object in the Object Browser → *Ask PL/Pilot about this object*.
 - **Commands:** type `/` — `/explain`, `/review`, `/document`, `/test`, `/optimize`, `/fix`, `/compact`,
-  `/new`, `/help`, plus your own (`/name = prompt` in the settings or `.plsqlagent/commands/<name>.md`) and the
+  `/new`, `/help`, plus your own (`/name = prompt` in the settings or `.plsqlagent/commands/<name>.md`), your
+  skills (`/release-script ticket 4711` starts the skill with that text) and the
   prompts of your MCP servers as `/server:prompt arguments` (values in order — the last one takes the rest — or
   `name=value`; the server fills in the prompt, which becomes your message).
 - **Attach context:** `@EMP_API`, `@SCOTT.EMP`, `@scripts/deploy.sql` attach files and an object dossier of the
@@ -169,7 +174,7 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
 
 | Area | Tools |
 |---|---|
-| Planning | `update_tasks`, `run_subtask`, `ask_user` (a question with answer buttons) |
+| Planning | `update_tasks`, `run_subtask`, `ask_user` (a question with answer buttons), `load_skill` (only when there are skills) |
 | IDE | `get_ide_context`, `get_editor_text`, `get_selected_text`, `edit_editor`, `set_editor_text`, `open_new_window`, `open_object`, `get_result_grid` |
 | Database (read) | `run_query`, `list_objects`, `explore_objects`², `describe_object`, `get_object_source`, `search_source`, `get_compile_errors`, `explain_plan`, `measure_sql`¹, `find_dependencies`, `resolve_error_stack`, `list_backups` |
 | Database (change, with approval) | `compile_plsql`³, `edit_object_source`³, `execute_sql`, `recompile_invalid`, `run_unit_tests`, `restore_backup` |
@@ -265,10 +270,62 @@ database account. See [SECURITY.md](SECURITY.md) for the full model and how to r
 Most settings are self-explanatory in the settings page; a few worth knowing:
 
 - **Instructions & rules** are added to the system prompt in this order: the editable **base prompt**,
-  **company rules** (every `*.md` in `PlugIns\PlsqlDevAgent\rules\` plus a file or folder you configure,
+  the list of **skills**, **company rules** (every `*.md` in `PlugIns\PlsqlDevAgent\rules\` plus a file or folder you configure,
   e.g. on a network share so the whole team uses one version — *Edit…* starts from a template with
-  typical PL/SQL conventions), **project rules** (`AGENTS.md` in the project folder) and **personal
+  typical PL/SQL conventions; *Use company rules* switches them all off), **project rules** (`AGENTS.md` in the project folder) and **personal
   instructions**. *Preview Effective System Prompt* shows exactly what the model receives.
+- **Skills** are instructions for one kind of task, in the format other AI coding tools use: a folder with a
+  `SKILL.md` and, if needed, further files the instructions refer to (examples, references, templates).
+
+  ```markdown
+  ---
+  name: release-script
+  description: Writes the installation script for a release of changed objects. Use it when the user asks for a release or deployment script.
+  ---
+  # Release script
+  1. Order the objects by their dependencies (find_dependencies) ...
+  2. Write release/<ticket>/install.sql like examples/install.sql ...
+  ```
+
+  Only the names and descriptions go into the system prompt; the agent loads a skill's instructions with
+  `load_skill` when a request matches its description (and reads its other files the same way, only inside the
+  skill's folder), or you start one with `/name`. Skills are read from `PlugIns\PlsqlDevAgent\skills\` (shipped
+  with the plug-in), the folders under *Skills* (several separated by `;`, e.g. on a network share), your personal
+  folder `%APPDATA%\PlsqlDevAgent\skills` and `.plsqlagent\skills` in the project folder (also `.claude\skills`,
+  `.opencode\skill(s)` and `.agents\skills`); a later source replaces a skill of the same name. The settings list
+  every skill with a checkbox to switch it off, *Use skills* switches them all off, and *New Skill…* creates one
+  from a template. Scripts in a skill folder are not run — the plug-in starts no programs.
+
+  **Skills on an internal web server:** an entry under *Skills* may also be an `http(s)://` address, e.g.
+  `\\fileserver\dev\skills; https://intranet/plpilot/skills.zip`. It can point to
+  - a **zip file** with skill folders — the skills folder zipped, or the download of a repository; every folder
+    with a `SKILL.md` is a skill, at any depth;
+  - an **index** `skills.json` that lists the files relative to it, for a plain web server or raw files of a Git
+    server: `{ "files": ["release-script/SKILL.md", "release-script/examples/install.sql"] }`. Generate it in the
+    skills folder with PowerShell:
+    ```powershell
+    $root = (Get-Location).Path
+    @{ files = @(Get-ChildItem -Recurse -File | Where-Object Name -ne 'skills.json' |
+        ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') }) } |
+        ConvertTo-Json | Set-Content skills.json -Encoding UTF8
+    ```
+  - a single **`SKILL.md`**.
+
+  PL/Pilot keeps a local copy in `%APPDATA%\PlsqlDevAgent\skills-cache`, refreshes it in the background every 15
+  minutes and each time the settings page opens, and uses the last copy while the server cannot be reached (the
+  settings show the state of each address). Proxy and *Trusted Certificates* apply; the Windows login is sent only
+  with *Send Windows login to skill servers*. Paths that would leave the skills (`..`, absolute paths) are refused;
+  limits: 20 MB per download, 500 files, 50 MB in total. Put the address into the team `settings.json` and every
+  colleague gets the team's skills.
+- **Team settings** give every colleague the same base configuration. *Team Settings → Export…* saves the settings
+  shown in the page as a JSON file — only the values that differ from the built-in defaults, and never the API
+  key, MCP headers, project folder, window position or developer tools. Colleagues can *Import…* it (the page is
+  filled; *Save* keeps it), or you ship it as `PlugIns\PlsqlDevAgent\settings.json` (put it next to `install.ps1`,
+  or run `install.ps1 -Settings <file>`). Its values are then the defaults of everyone using that installation:
+  `config.json` stores only each user's own changes, so a changed team file reaches everyone for every value
+  they did not change themselves. Paths in the file (company rules, skills, team MCP configuration) must be
+  reachable for everyone, e.g. on a network share; for MCP servers that the team shares, the team `mcp.json`
+  below is still the better place. The section shows which team file is in use and which values it sets.
 - **Project folder** enables the file tools, `AGENTS.md` and project commands. Point it at the folder with your local
   source files (the ones you commit to version control); sub folders, e.g. one per schema, are included. PL/Pilot
   indexes which file contains which database object (from the `CREATE` statements; the schema comes from the

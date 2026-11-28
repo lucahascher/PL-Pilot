@@ -151,12 +151,15 @@ namespace PlsqlDevAgent.Agent
         public string Prompt;
         /// <summary>
         /// "prompt" = sent to the LLM, "action" = handled by the plug-in (new, compact, help), "mcp" = a prompt of an MCP
-        /// server (/server:prompt), filled in by the server before it is sent.
+        /// server (/server:prompt), filled in by the server before it is sent, "skill" = starts a skill (its instructions
+        /// are read when the message is sent).
         /// </summary>
         public string Kind = "prompt";
         public string Source = "built-in";
         /// <summary>For Kind "mcp": the server and the name of its prompt.</summary>
         public string McpServer, McpPrompt;
+        /// <summary>For Kind "skill": the skill.</summary>
+        public SkillsLoader.Skill Skill;
     }
 
     public static class Commands
@@ -196,6 +199,10 @@ namespace PlsqlDevAgent.Agent
         {
             var result = new List<ChatCommand>(BuiltIn);
             foreach (var c in extra ?? Enumerable.Empty<ChatCommand>()) Add(result, c);
+            // skills as read last (no folder is read here: this runs on the UI thread); they may replace a built-in prompt, not an action
+            foreach (var s in SkillsLoader.Cached(cfg))
+                if (!BuiltIn.Any(b => b.Kind == "action" && b.Name == s.Name))
+                    Add(result, new ChatCommand { Name = s.Name, Description = Shorten(s.Description), Kind = "skill", Source = "skill", Skill = s });
             foreach (var line in (cfg.CustomCommands ?? "").Split('\n'))
             {
                 var m = System.Text.RegularExpressions.Regex.Match(line, @"^\s*/?([\w-]+)\s*[=:]\s*(.+?)\s*$");
@@ -241,6 +248,7 @@ namespace PlsqlDevAgent.Agent
 
         public static string Expand(ChatCommand cmd, string args)
         {
+            if (cmd.Kind == "skill" && cmd.Skill != null) return SkillsLoader.Invocation(cmd.Skill, args);
             var prompt = cmd.Prompt ?? "";
             if (prompt.Contains("$ARGUMENTS"))
                 return prompt.Replace("$ARGUMENTS", string.IsNullOrWhiteSpace(args) ? "" : "Additional instructions: " + args).Trim();

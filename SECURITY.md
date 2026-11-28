@@ -6,7 +6,7 @@ the safety model in the [README](README.md#safety-model) before you use it on da
 ## Reporting a vulnerability
 
 Please **do not open a public issue** for security problems. Use GitHub's private
-[*Report a vulnerability*](https://github.com/xZeenos/PL-Agent/security/advisories/new) form instead.
+[*Report a vulnerability*](https://github.com/lucahascher/PL-Pilot/security/advisories/new) form instead.
 Include the PL/Pilot version (*Settings → About*), the PL/SQL Developer and Oracle versions and the steps
 to reproduce. You will get an answer as soon as possible; fixes are released as a new version.
 
@@ -35,6 +35,16 @@ data or credentials.
   headers); the settings page never shows the header values of the team file. Resources attached with
   `@server:…` are marked as external data like tool results; prompts of a server (`/server:prompt`) become the
   user's own message, so only run prompts of servers you trust.
+- Skills and company rules are instructions the model follows, like your own messages: only use skill and rule
+  folders your team controls (anyone who can write to a shared skills folder can steer the agent of everyone who
+  uses it). Scripts in a skill folder are never run, and `load_skill` reads only files inside the skill's folder.
+  Skills from a web server are downloaded with the same certificate check and proxy settings as the LLM
+  connection (use HTTPS), the Windows login is only sent when *Send Windows login to skill servers* is on, and
+  paths in a zip file or index that would leave the local copy are refused.
+- Exported settings and the team `settings.json` never contain the API key or MCP headers, and personal values
+  in a team file (API key, window position, project folder) are ignored. A team file can still change safety
+  settings (e.g. *Protected Connections*, auto-approve) for everyone who has not changed them, so keep it where
+  only the team's administrators can write — like the plug-in folder itself.
 
 ## Known limitations
 

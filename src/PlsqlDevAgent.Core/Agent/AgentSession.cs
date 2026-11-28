@@ -467,6 +467,8 @@ namespace PlsqlDevAgent.Agent
             if (mcp.Signature != _mcp.Signature) _systemPrompt = null;
             _mcp = mcp;
             var guard = CurrentGuard();
+            // skills: read from their folders once per request (load_skill is only offered when there are some)
+            _hasSkills = SkillsLoader.Available(Config).Count > 0;
             var tools = AvailableTools(guard, planMode);
             var toolSchemas = new JArray(tools.Select(t => t.ToOpenAiTool()));
             _ctx.PlanMode = planMode; // read-only tools that could change data (measure_sql with DML) check it
@@ -753,7 +755,11 @@ namespace PlsqlDevAgent.Agent
         private List<AgentTool> AvailableTools(GuardState guard, bool planMode) => AllTools()
             .Where(t => !((guard.ReadOnly || planMode) && t.Mutating))
             .Where(t => !t.NeedsWorkspace || Config.HasWorkspace)
+            .Where(t => t.Name != LoadSkillTool.ToolName || _hasSkills)
             .ToList();
+
+        /// <summary>The user has skills the agent may use (set at the start of each request).</summary>
+        private bool _hasSkills;
 
         private static bool CanRunInParallel(ToolCall call, List<AgentTool> tools) =>
             call.Name == RunSubtaskTool.ToolName || tools.FirstOrDefault(t => t.Name == call.Name) is McpTool m && m.CanRunInParallel;
@@ -765,7 +771,7 @@ namespace PlsqlDevAgent.Agent
         private async Task<string> RunSubtaskAsync(string task, string parentCallId, CancellationToken ct)
         {
             var tools = AllTools()
-                .Where(t => !t.Mutating && t.Name != "run_subtask" && t.Name != "update_tasks" && t.Name != AskUserTool.ToolName)
+                .Where(t => !t.Mutating && t.Name != "run_subtask" && t.Name != "update_tasks" && t.Name != AskUserTool.ToolName && t.Name != LoadSkillTool.ToolName)
                 .Where(t => !t.NeedsWorkspace || Config.HasWorkspace)
                 .ToList();
             var schemas = new JArray(tools.Select(t => t.ToOpenAiTool()));
@@ -1116,7 +1122,7 @@ namespace PlsqlDevAgent.Agent
             }
 
             // may run on the UI thread (token estimate): never reads the database here
-            var messages = new JArray { new JObject { ["role"] = "system", ["content"] = _systemPrompt ?? SystemPrompt.Build(Config, Config.HasWorkspace, Database(load: false), _mcp.PromptSection) } };
+            var messages = new JArray { new JObject { ["role"] = "system", ["content"] = _systemPrompt ?? SystemPrompt.Build(Config, Config.HasWorkspace, Database(load: false), _mcp.PromptSection, cachedSkills: true) } };
             foreach (var m in _history) messages.Add(m.DeepClone());
             return messages;
         }

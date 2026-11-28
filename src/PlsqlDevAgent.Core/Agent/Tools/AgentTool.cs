@@ -444,6 +444,7 @@ namespace PlsqlDevAgent.Agent.Tools
             new UpdateTasksTool(),
             new RunSubtaskTool(),
             new AskUserTool(),
+            new LoadSkillTool(),
             // IDE
             new GetIdeContextTool(),
             new GetEditorTextTool(),

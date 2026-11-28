@@ -13,6 +13,9 @@ namespace PlsqlDevAgent.Agent
     /// <summary>
     /// User settings, stored in %APPDATA%\PlsqlDevAgent\config.json.
     /// The API key is encrypted with Windows DPAPI (current user).
+    /// Three layers: the built-in defaults, the team settings (settings.json next to the plug-in, e.g. an exported
+    /// configuration the team shipped with the plug-in) and the user's own changes. config.json stores only the values
+    /// that differ from the first two layers, so the user follows a changed team setting unless they changed it themselves.
     /// </summary>
     public sealed class AgentConfig
     {
@@ -70,6 +73,16 @@ namespace PlsqlDevAgent.Agent
         public string SystemPromptOverride { get; set; } = "";
         /// <summary>Markdown file or folder with company rules / conventions (may be a network share, %VARS% allowed).</summary>
         public string CompanyRulesPath { get; set; } = "";
+        /// <summary>Add the company rules to the system prompt (off: none at all, also not those of the plug-in's rules folder).</summary>
+        public bool CompanyRulesEnabled { get; set; } = true;
+        /// <summary>Offer skills to the agent (see <see cref="SkillsLoader"/>).</summary>
+        public bool SkillsEnabled { get; set; } = true;
+        /// <summary>Further skill folders (e.g. a network share) and http(s) URLs of skills on a web server, separated by ; (%VARIABLES% allowed).</summary>
+        public string SkillsPath { get; set; } = "";
+        /// <summary>Send the Windows login (NTLM/Kerberos) to the web servers of skill URLs (only for servers that require it).</summary>
+        public bool SkillsWindowsLogin { get; set; } = false;
+        /// <summary>Names of the skills the user switched off.</summary>
+        public List<string> DisabledSkills { get; set; } = new List<string>();
         public string WorkspaceDir { get; set; } = "";
         /// <summary>Own quick commands, one per line: "/name = prompt" ($ARGUMENTS = text after the command).</summary>
         public string CustomCommands { get; set; } = "";
@@ -146,6 +159,7 @@ namespace PlsqlDevAgent.Agent
                 ? custom
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PlsqlDevAgent", "config.json");
 
+        [JsonIgnore]
         public string ChatCompletionsUrl
         {
             get
@@ -155,6 +169,7 @@ namespace PlsqlDevAgent.Agent
             }
         }
 
+        [JsonIgnore]
         public string ModelsUrl
         {
             get
@@ -166,7 +181,7 @@ namespace PlsqlDevAgent.Agent
             }
         }
 
-        public bool HasWorkspace => !string.IsNullOrWhiteSpace(WorkspaceDir) && Directory.Exists(WorkspaceDir);
+        [JsonIgnore] public bool HasWorkspace => !string.IsNullOrWhiteSpace(WorkspaceDir) && Directory.Exists(WorkspaceDir);
 
         // ---- size limits derived from the context window ----
 
@@ -203,27 +218,180 @@ namespace PlsqlDevAgent.Agent
             ? Math.Max(2000, ExploreMaxChars)
             : Math.Max(ToolOutputLimit, ScaleWithContextWindow ? Math.Min(400000, WindowChars(0.20)) : 0);
 
+        // ---- layers: built-in defaults < team settings < the user's own changes ----
+
+        /// <summary>Lists in the settings are replaced as a whole when a layer sets them (not appended to).</summary>
+        private static readonly JsonSerializerSettings LayerSettings = new JsonSerializerSettings { ObjectCreationHandling = ObjectCreationHandling.Replace };
+
+        /// <summary>Marks a config.json that stores only the user's own changes (older versions wrote every value).</summary>
+        private const string FormatKey = "ConfigFormat";
+
+        /// <summary>
+        /// Values of one user and one PC: never taken from a team settings file and never exported (secrets, the window
+        /// position, the project folder – it must exist on the PC – and the developer tools).
+        /// </summary>
+        private static readonly string[] PersonalKeys =
+            { "ApiKey", "ApiKeyProtected", "WindowX", "WindowY", "WindowWidth", "WindowHeight", "WorkspaceDir", "DevTools", FormatKey };
+
+        public const string TeamFileName = "settings.json";
+
+        /// <summary>
+        /// The team settings: settings.json next to the plug-in (overridable with PLSQLDEVAGENT_TEAM_SETTINGS, used by the
+        /// test harness). Its values are the defaults of every user of this installation.
+        /// </summary>
+        public static string TeamFilePath =>
+            Environment.GetEnvironmentVariable("PLSQLDEVAGENT_TEAM_SETTINGS") is string custom && custom.Length > 0
+                ? custom
+                : Path.Combine(Path.GetDirectoryName(typeof(AgentConfig).Assembly.Location) ?? "", TeamFileName);
+
+        public sealed class TeamSettings
+        {
+            public string Path;
+            public bool Exists;
+            /// <summary>The shareable values of the file (null if there is none or it cannot be read).</summary>
+            public JObject Values;
+            public string Error;
+            public int Count => Values?.Count ?? 0;
+        }
+
+        public static TeamSettings LoadTeam()
+        {
+            var team = new TeamSettings { Path = TeamFilePath };
+            try
+            {
+                if (!File.Exists(team.Path)) return team;
+                team.Exists = true;
+                team.Values = Shareable(ParseSettings(File.ReadAllText(team.Path, Encoding.UTF8)));
+            }
+            catch (Exception ex)
+            {
+                team.Error = ex.Message;
+                Util.Log.Warn($"Team settings {team.Path} could not be read: {ex.Message}");
+            }
+            return team;
+        }
+
+        /// <summary>A settings file: a JSON object (// comments are allowed), otherwise an exception with the reason.</summary>
+        public static JObject ParseSettings(string json)
+        {
+            JToken token;
+            try
+            {
+                using (var reader = new JsonTextReader(new StringReader(json ?? "")))
+                {
+                    // comments before the object (a note of the team) are skipped
+                    while (reader.Read() && reader.TokenType == JsonToken.Comment) { }
+                    token = reader.TokenType == JsonToken.None ? null : JToken.ReadFrom(reader);
+                }
+            }
+            catch (JsonException ex) { throw new FormatException(Util.L.T("The file is not valid JSON: {0}", ex.Message)); }
+            if (!(token is JObject o)) throw new FormatException(Util.L.T("The file does not contain PL/Pilot settings."));
+            var known = new HashSet<string>(JObject.FromObject(new AgentConfig()).Properties().Select(p => p.Name));
+            if (!o.Properties().Any(p => known.Contains(p.Name)))
+                throw new FormatException(Util.L.T("The file does not contain PL/Pilot settings."));
+            return o;
+        }
+
+        /// <summary>Without the personal values and secrets (also the encrypted headers of MCP servers).</summary>
+        private static JObject Shareable(JObject o)
+        {
+            o = (JObject)o.DeepClone();
+            foreach (var key in PersonalKeys) o.Remove(key);
+            if (o["McpServers"] is JArray servers)
+                foreach (var s in servers.OfType<JObject>()) { s.Remove("HeadersProtected"); s.Remove("Headers"); }
+            return o;
+        }
+
+        /// <summary>Sets the values of one layer, value by value (a wrong value in a team file only skips that one).</summary>
+        private static void Apply(AgentConfig cfg, JObject values, string source)
+        {
+            foreach (var p in values.Properties())
+            {
+                try { JsonConvert.PopulateObject(new JObject(new JProperty(p.Name, p.Value.DeepClone())).ToString(), cfg, LayerSettings); }
+                catch (Exception ex) { Util.Log.Warn($"{source}: setting {p.Name} ignored: {ex.Message}"); }
+            }
+        }
+
+        /// <summary>The defaults of this installation: the built-in values with the team settings applied.</summary>
+        public static AgentConfig Defaults(TeamSettings team = null)
+        {
+            var cfg = new AgentConfig();
+            team = team ?? LoadTeam();
+            if (team.Values != null) Apply(cfg, team.Values, team.Path);
+            return cfg;
+        }
+
+        /// <summary>Removes the values that are equal to <paramref name="defaults"/> (the API key is always kept).</summary>
+        private static void RemoveDefaults(JObject o, JObject defaults)
+        {
+            foreach (var p in o.Properties().ToList())
+                if (p.Name != "ApiKeyProtected" && defaults[p.Name] != null && JToken.DeepEquals(p.Value, defaults[p.Name])) p.Remove();
+        }
+
         public static AgentConfig Load()
         {
+            var cfg = Defaults();
             try
             {
                 if (File.Exists(FilePath))
-                    return JsonConvert.DeserializeObject<AgentConfig>(File.ReadAllText(FilePath, Encoding.UTF8)) ?? new AgentConfig();
+                {
+                    var own = JObject.Parse(File.ReadAllText(FilePath, Encoding.UTF8));
+                    // a file of an older version holds every value: the built-in ones count as "not changed by the user",
+                    // so that the team settings apply to them
+                    if (own[FormatKey] == null) RemoveDefaults(own, JObject.FromObject(new AgentConfig()));
+                    own.Remove(FormatKey);
+                    Apply(cfg, own, FilePath);
+                }
             }
             catch (Exception ex)
             {
                 Util.Log.Error("Could not read config, using defaults", ex);
             }
-            return new AgentConfig();
+            return cfg;
         }
 
+        /// <summary>Writes the values that differ from the defaults (built-in and team settings) to config.json.</summary>
         public void Save()
         {
+            var own = JObject.FromObject(this);
+            RemoveDefaults(own, JObject.FromObject(Defaults()));
+            if ((string)own["ApiKeyProtected"] == "") own.Remove("ApiKeyProtected");
+            own.AddFirst(new JProperty(FormatKey, 2));
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-            File.WriteAllText(FilePath, JsonConvert.SerializeObject(this, Formatting.Indented), Encoding.UTF8);
+            File.WriteAllText(FilePath, own.ToString(Formatting.Indented), Encoding.UTF8);
         }
 
-        public AgentConfig Clone() => JsonConvert.DeserializeObject<AgentConfig>(JsonConvert.SerializeObject(this));
+        /// <summary>
+        /// The settings to give to colleagues (Export): every value that differs from the built-in defaults, without the
+        /// personal values and secrets (API key, MCP headers, window position, project folder).
+        /// </summary>
+        public JObject ToShareableJson()
+        {
+            var o = Shareable(JObject.FromObject(this));
+            RemoveDefaults(o, JObject.FromObject(new AgentConfig()));
+            return o;
+        }
+
+        /// <summary>
+        /// This configuration with the values of a shared settings file (Import). Personal values and secrets in the file are
+        /// ignored; MCP servers keep the user's own headers when the file has a server of the same name.
+        /// </summary>
+        public AgentConfig WithImported(JObject values, out int count)
+        {
+            var shared = Shareable(values);
+            count = shared.Count;
+            var cfg = Clone();
+            var before = cfg.McpServers ?? new List<McpServerConfig>();
+            Apply(cfg, shared, "import");
+            foreach (var s in cfg.McpServers ?? new List<McpServerConfig>())
+            {
+                var mine = before.FirstOrDefault(b => b.Team == s.Team && string.Equals(b.Name, s.Name, StringComparison.OrdinalIgnoreCase));
+                if (mine != null) s.Headers = mine.Headers;
+            }
+            return cfg;
+        }
+
+        public AgentConfig Clone() => JsonConvert.DeserializeObject<AgentConfig>(JsonConvert.SerializeObject(this), LayerSettings);
 
         /// <summary>Settings shown in the settings dialog (includes the plain API key for editing).</summary>
         public JObject ToUiJson()
@@ -242,7 +410,7 @@ namespace PlsqlDevAgent.Agent
             // lists would be appended to by PopulateObject: replaced as a whole (with the plain header values)
             var servers = o["McpServers"] as JArray;
             o.Remove("McpServers");
-            JsonConvert.PopulateObject(o.ToString(), this);
+            JsonConvert.PopulateObject(o.ToString(), this, LayerSettings);
             ApiKey = apiKey ?? "";
             if (servers != null) McpServers = servers.OfType<JObject>().Select(McpServerConfig.FromUiJson).ToList();
         }

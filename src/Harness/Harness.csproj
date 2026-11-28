@@ -13,6 +13,7 @@
     <ProjectReference Include="..\PlsqlDevAgent.Core\PlsqlDevAgent.Core.csproj" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
   </ItemGroup>
 
   <!-- WebView2Loader.dll next to the exe (the plug-in build copies it the same way). -->

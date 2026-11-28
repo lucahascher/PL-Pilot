@@ -12,7 +12,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
-    <Version>0.6.1</Version>
+    <Version>0.7.0</Version>
     <Product>PL/Pilot</Product>
     <Authors>Luca Hascher</Authors>
     <Company>Luca Hascher</Company>
@@ -29,6 +29,7 @@
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Net.Http" />
+    <Reference Include="System.IO.Compression" />
     <Reference Include="System.Security" />
   </ItemGroup>
 

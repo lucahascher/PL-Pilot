@@ -1,5 +1,63 @@
 # PL/Pilot – Release Notes
 
+## 0.7.0 – 2026-11-26
+
+Two things that make PL/Pilot a team tool: skills, and one configuration for everybody.
+
+### New
+
+- **Skills.** Instructions for one kind of task – a release script, a review against your checklist, tests the way
+  your team writes them – as a folder with a `SKILL.md` (name and description at the top, then the instructions;
+  examples or references may sit next to it). It is the format other AI coding tools use, so existing skills work.
+  The system prompt lists only the names and descriptions; the agent loads a skill with the new tool `load_skill`
+  when a request matches it, and reads the skill's other files the same way (only inside the skill's folder).
+  Start a skill yourself with `/name` (`/release-script ticket 4711`): its instructions go with your message, the
+  chat shows what you typed.
+  - Read from `PlugIns\PlsqlDevAgent\skills` (shipped with the plug-in), the folders under *Settings → Skills*
+    (several separated by `;`, e.g. a network share), `%APPDATA%\PlsqlDevAgent\skills` and `.plsqlagent\skills` in
+    the project folder (also `.claude\skills`, `.opencode\skill(s)`, `.agents\skills`).
+  - The settings list every skill with its source and a checkbox to switch it off; *Use skills* switches all of
+    them off. *New Skill…* creates one from a template (English or German) in the first skills folder or your
+    personal one; *Edit* and *Folder* open an existing one. Skills with a broken header are shown with the reason.
+  - **Skills from an internal web server:** an entry under *Skills* may be an `http(s)://` address of a zip file
+    with skill folders (e.g. a zipped repository), of an index `skills.json` listing the files, or of a single
+    `SKILL.md`. PL/Pilot keeps a local copy (`%APPDATA%\PlsqlDevAgent\skills-cache`), refreshes it every 15 minutes
+    and when the settings open, and uses the last copy while the server is down; the settings show the state of
+    each address. Optional *Send Windows login to skill servers*; paths leaving the skills are refused. With the
+    address in the team `settings.json`, every colleague gets the team's skills.
+- **Company rules can be switched off** with *Use company rules* (also the ones in the plug-in's rules folder).
+- **Share your settings with the team** (*Settings → Team Settings*):
+  - *Export…* saves the settings shown in the page as a JSON file: only the values that differ from the built-in
+    defaults, never the API key, MCP headers, project folder, window position or developer tools.
+  - *Import…* fills the page from such a file; *Save* keeps it.
+  - Shipped as `PlugIns\PlsqlDevAgent\settings.json`, the file sets the **defaults of everyone** who uses that
+    installation: `install.ps1` copies a `settings.json` lying next to it (or `-Settings <file>`). Users keep their
+    own changes, and every value they did not change follows the file, also when it is updated later. A user
+    whose model is set by the team file is not sent to the settings on the first start.
+  - The section shows which team file is in use and which values it sets.
+
+### Changed
+
+- `config.json` now stores only your own changes (the values that differ from the built-in defaults and the team
+  settings). An existing file is read as before; its values that equal the built-in defaults count as "not
+  changed" from now on, so a team file applies to them.
+
+### For developers
+
+- Harness: 290 checks; new groups `SkillsAndTeamSettingsChecks` (30 checks: skills in the settings and the system
+  prompt, `load_skill` including a path outside the skill, `/name`, switching skills and rules off, New Skill,
+  export, import, team defaults, an old `config.json`) and `RemoteSkillsChecks` (15 checks against a small web
+  server, `MockSkillsServer`: zip, index and single `SKILL.md`, the copy while the server is down, refused paths in
+  an index and a zip, HTTP 401 and 404); test hooks `PLSQLDEVAGENT_TEAM_SETTINGS` and `ChatForm.FileDialogPathForTest`.
+
+### Tested
+
+- Harness (simulated IDE, scripted model): 290 checks passed; German run 21 checks passed (new: skills, rules
+  switch and team settings in German).
+- Not tested against a real web server with Windows authentication (IIS/NTLM).
+- Not tested yet in PL/SQL Developer and not with a real model: whether DeepSeek or gemma load a matching skill
+  on their own.
+
 ## 0.6.1 – 2026-11-25
 
 Fixes in how the agent works through a request, found while recording a demo with a local model.

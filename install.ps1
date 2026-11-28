@@ -7,11 +7,17 @@
   to that folder once: Configure > Preferences > Options > "Plug-Ins" directory (preference PlugInDir).
   If the PL/SQL Developer PlugIns folder itself is writable, you can use -Target to install there instead.
 
+  Team settings: a settings.json next to install.ps1 (exported in PL/Pilot: Settings > Team Settings > Export) or the
+  file given with -Settings is copied into the plug-in folder; its values are then the defaults of this user.
+
   Run (from the extracted zip folder):
     powershell -ExecutionPolicy Bypass -File .\install.ps1
+    powershell -ExecutionPolicy Bypass -File .\install.ps1 -Settings \\fileserver\dev\plpilot\settings.json
 #>
 param(
-    [string]$Target = (Join-Path $env:LOCALAPPDATA "PlsqlDevAgent\PlugIns")
+    [string]$Target = (Join-Path $env:LOCALAPPDATA "PlsqlDevAgent\PlugIns"),
+    # Team settings to install as PlugIns\PlsqlDevAgent\settings.json (default: settings.json next to install.ps1).
+    [string]$Settings = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -32,6 +38,15 @@ if ($running) {
 New-Item -ItemType Directory -Force (Join-Path $Target "PlsqlDevAgent") | Out-Null
 Copy-Item (Join-Path $source "PlsqlDevAgent.dll") $Target -Force
 Copy-Item (Join-Path $source "PlsqlDevAgent\*") (Join-Path $Target "PlsqlDevAgent") -Force -Recurse
+
+# team settings (the defaults of every user of this installation)
+if (-not $Settings) { $Settings = Join-Path $PSScriptRoot "settings.json" }
+if (Test-Path $Settings) {
+    Copy-Item $Settings (Join-Path $Target "PlsqlDevAgent\settings.json") -Force
+    Write-Host ((Say "Team settings installed: " "Team-Einstellungen installiert: ") + $Settings)
+} elseif ($PSBoundParameters.ContainsKey("Settings")) {
+    throw ((Say "Team settings not found: " "Team-Einstellungen nicht gefunden: ") + $Settings)
+}
 
 # Files downloaded from the internet / mail are marked as "blocked"; .NET refuses to load blocked DLLs.
 Get-ChildItem $Target -Recurse -File | Unblock-File

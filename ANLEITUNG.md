@@ -10,7 +10,7 @@ Daten gehen nur an diesen Server. Diese Kurzanleitung richtet sich an Anwender; 
 
 ## Installation (ohne Administratorrechte)
 
-1. `PLPilot.zip` aus dem [neuesten Release](https://github.com/xZeenos/PL-Agent/releases/latest) herunterladen und entpacken.
+1. `PLPilot.zip` aus dem [neuesten Release](https://github.com/lucahascher/PL-Pilot/releases/latest) herunterladen und entpacken.
 2. Rechtsklick auf `install.ps1` → *Mit PowerShell ausführen*
    (oder: `powershell -ExecutionPolicy Bypass -File .\install.ps1`).
    Das Plug-in wird nach `%LOCALAPPDATA%\PlsqlDevAgent\PlugIns` kopiert.
@@ -39,6 +39,13 @@ Daten gehen nur an diesen Server. Diese Kurzanleitung richtet sich an Anwender; 
   nicht) oder **Beides**. Die Wahl steht über dem Eingabefeld; ein Klick darauf, und Sie werden erneut gefragt.
 - **Sprache**: *Automatisch* übernimmt die Sprache von PL/SQL Developer bzw. Windows; *Deutsch* erzwingt Deutsch.
   Die Menüs von PL/SQL Developer wechseln nach einem Neustart.
+- **Team-Einstellungen** (ganz unten): **Exportieren…** speichert die angezeigten Einstellungen als Datei – ohne
+  API-Schlüssel, MCP-Header, Projektordner und Fensterposition. Kollegen können sie **importieren** (danach
+  **Speichern**), oder Sie geben sie als `settings.json` mit dem Plug-in weiter: neben `install.ps1` legen (oder
+  `install.ps1 -Settings <Datei>`), dann landet sie in `PlugIns\PlsqlDevAgent\settings.json`. Ihre Werte sind dann
+  die Voreinstellungen aller, die diese Installation verwenden: Jeder behält seine eigenen Änderungen, alles andere
+  folgt der Datei – auch wenn sie später geändert wird. Pfade darin (Firmenregeln, Skills, Team-MCP-Konfiguration)
+  müssen für alle erreichbar sein, z. B. auf dem Netzlaufwerk.
 
 ## Bedienung
 
@@ -47,7 +54,7 @@ Daten gehen nur an diesen Server. Diese Kurzanleitung richtet sich an Anwender; 
 | Chat öffnen | Plug-Ins → PL-Pilot → **Chat** |
 | Zu markiertem Code fragen | Code markieren → **Zur Auswahl fragen** oder Rechtsklick im Editor → **PL/Pilot fragen** |
 | Zu einem Datenbankobjekt fragen | Rechtsklick im Objekt-Browser → **PL/Pilot zu diesem Objekt fragen** |
-| Befehle | `/` tippen: `/explain`, `/review`, `/document`, `/test`, `/optimize`, `/fix`, `/compact`, `/new`, `/help` |
+| Befehle | `/` tippen: `/explain`, `/review`, `/document`, `/test`, `/optimize`, `/fix`, `/compact`, `/new`, `/help` – dazu Ihre Skills als `/name` |
 | Objekte oder Dateien anhängen | `@` tippen, z. B. `@PKG_AUFTRAG @AUFTRAG` – für Datenbankobjekte wird ein Dossier mitgeschickt (Quelltext bzw. Tabellenstruktur, verwendete Tabellen und Packages, Aufrufer mit ihren Zeilen, Fremdschlüssel-Nachbarn). Die Vorschläge beim Tippen fragen die Datenbank ab; abschaltbar mit der Einstellung *Objekte nach @ vorschlagen* |
 | Aktives Fenster ausblenden | Über dem Eingabefeld steht das geöffnete Fenster. Der Agent weiß, dass es offen ist, liest es aber nur, wenn sich die Anfrage darauf bezieht. Ein Klick darauf streicht es durch: Dann sieht der Agent es nicht und darf es weder lesen noch ändern (gilt für dieses Fenster, bis Sie erneut klicken) |
 | Während der Agent arbeitet weiterarbeiten | Der Agent bleibt bei dem Fenster, das beim Absenden aktiv war (oder das er selbst geöffnet hat) – auch wenn Sie inzwischen in ein anderes Fenster wechseln. Er liest und ändert es im Hintergrund, Ihr Fenster bleibt vorne. Wird das Fenster geschlossen, meldet er das, statt in einem anderen weiterzuschreiben |
@@ -202,7 +209,24 @@ Unter **Einstellungen → Anweisungen & Regeln**:
 
 - **Firmenregeln:** Markdown-Datei oder -Ordner mit den Namens- und Programmierkonventionen Ihres Teams (z. B. auf
   dem Netzlaufwerk). **Bearbeiten…** legt eine Datei aus einer Vorlage an. Zusätzlich werden alle `*.md`-Dateien
-  im Ordner `PlugIns\PlsqlDevAgent\rules` geladen.
+  im Ordner `PlugIns\PlsqlDevAgent\rules` geladen. **Firmenregeln verwenden** schaltet alle Firmenregeln ab oder an.
+- **Skills:** Anweisungen für eine bestimmte Art von Aufgabe – z. B. ein Release-Skript schreiben, ein Review nach
+  Ihrer Checkliste, Tests nach Ihren Konventionen. Ein Skill ist ein Ordner mit einer `SKILL.md` (oben `name` und
+  `description`, darunter die Anweisungen; weitere Dateien wie Beispiele dürfen daneben liegen) – dasselbe Format,
+  das auch andere KI-Werkzeuge verwenden. Der Agent sieht nur Namen und Beschreibungen und lädt einen Skill, wenn eine
+  Anfrage dazu passt; Sie können ihn auch direkt mit `/name` starten (z. B. `/release-skript Ticket 4711`).
+  Skills werden gelesen aus `PlugIns\PlsqlDevAgent\skills`, den unter **Skills** eingetragenen Ordnern (mehrere mit
+  `;` getrennt, z. B. auf dem Netzlaufwerk), Ihrem persönlichen Ordner `%APPDATA%\PlsqlDevAgent\skills` und
+  `.plsqlagent\skills` im Projektordner. Die Liste zeigt jeden Skill mit einem Häkchen zum Abschalten;
+  **Skills verwenden** schaltet alle ab, **Neuer Skill…** legt einen aus einer Vorlage an.
+- **Skills von einem internen Webserver:** Unter **Skills** darf auch eine `http(s)://`-Adresse stehen, z. B.
+  `https://intranet/plpilot/skills.zip` – eine **Zip-Datei** mit Skill-Ordnern (jeder Ordner mit einer `SKILL.md`
+  ist ein Skill), ein **Index** `skills.json` mit der Liste der Dateien relativ zum Index
+  (`{ "files": ["release-skript/SKILL.md", "release-skript/beispiel.sql"] }`) oder eine einzelne **`SKILL.md`**.
+  PL/Pilot hält eine lokale Kopie, aktualisiert sie alle 15 Minuten und beim Öffnen der Einstellungen und nutzt die
+  letzte Kopie, wenn der Server nicht erreichbar ist; die Einstellungen zeigen den Stand jeder Adresse. Verlangt der
+  Server eine Windows-Anmeldung, **Windows-Anmeldung an Skill-Server senden** einschalten. Steht die Adresse in der
+  Team-`settings.json`, bekommen alle Kollegen automatisch die Skills des Teams.
 - **System-Prompt:** die Grundanweisungen des Agents; anpassbar, **Auf Standard zurücksetzen** stellt sie wieder her.
 - **Persönliche Anweisungen:** eigene Ergänzungen.
 - `AGENTS.md` im Projektordner: Regeln für ein bestimmtes Projekt.
