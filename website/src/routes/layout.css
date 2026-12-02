@@ -1,0 +1,40 @@
+@import 'tailwindcss';
+
+@theme {
+	--font-sans:
+		'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial,
+		sans-serif;
+	--font-mono: 'Cascadia Code', 'Cascadia Mono', Consolas, 'SF Mono', Menlo, monospace;
+
+	/* #005fb8 is the accent of the plug-in's chat window (buttons, badges, links) */
+	--color-brand-50: #eef6ff;
+	--color-brand-100: #d9eaff;
+	--color-brand-200: #b6d6fb;
+	--color-brand-300: #85bbf5;
+	--color-brand-400: #4daafc;
+	--color-brand-500: #1a7fd6;
+	--color-brand-600: #005fb8;
+	--color-brand-700: #004f9a;
+	--color-brand-800: #0a3f73;
+	--color-brand-900: #0c2f52;
+	--color-brand-950: #081d33;
+}
+
+@layer base {
+	html {
+		scroll-behavior: smooth;
+		scroll-padding-top: 5rem;
+		-webkit-text-size-adjust: 100%;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		html {
+			scroll-behavior: auto;
+		}
+	}
+
+	::selection {
+		background-color: var(--color-brand-200);
+		color: var(--color-brand-950);
+	}
+}
