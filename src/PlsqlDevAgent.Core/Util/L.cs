@@ -139,7 +139,13 @@ namespace PlsqlDevAgent.Util
             ["Timed out after 20 s."] = "Zeitüberschreitung nach 20 s.",
             // chat window
             ["Please configure the LLM server and model first (Settings)."] = "Bitte zuerst LLM-Server und Modell konfigurieren (Einstellungen).",
-            ["The agent is still working. Stop it first or wait."] = "Der Agent arbeitet noch. Bitte stoppen oder warten.",
+            ["Deleted memory entries: {0}."] = "Gelöschte Einträge des Gedächtnisses: {0}.",
+            ["The agent asked whether to carry out the change; continuing automatically – the change is shown to you for approval ({0}/{1})."] =
+                "Der Agent hat gefragt, ob er die Änderung ausführen soll; es geht automatisch weiter – die Änderung wird Ihnen zur Zustimmung angezeigt ({0}/{1}).",
+            ["replaces {0}"] = "ersetzt {0}",
+            ["removes {0}"] = "entfernt {0}",
+            ["The request ended before the agent read your queued message(s): they are back in the input box."] =
+                "Die Anfrage endete, bevor der Agent Ihre wartende(n) Nachricht(en) gelesen hat: Sie stehen wieder im Eingabefeld.",
             ["The agent is busy."] = "Der Agent ist beschäftigt.",
             ["Nothing to retry."] = "Nichts zum Wiederholen.",
             ["Stop the agent before opening another chat."] = "Bitte den Agent stoppen, bevor ein anderer Chat geöffnet wird.",
@@ -263,6 +269,45 @@ namespace PlsqlDevAgent.Util
             ["Start a new chat"] = "Neuen Chat beginnen",
             ["Summarize the conversation to free context"] = "Unterhaltung zusammenfassen, um Kontext freizugeben",
             ["List the available commands"] = "Verfügbare Befehle anzeigen",
+            // /skill
+            ["Start a skill (pulled from your skill sources if it is not here yet), or install one from an address"] =
+                "Skill starten (wird aus Ihren Skill-Quellen geholt, falls er noch nicht da ist) oder von einer Adresse installieren",
+            ["Skills are switched off (Settings → Instructions & Rules → Use skills)."] = "Skills sind ausgeschaltet (Einstellungen → Anweisungen & Regeln → Skills verwenden).",
+            ["The skill {0} is not here yet: reading the skill folders again and downloading the skills of {1} web address(es)…"] =
+                "Der Skill {0} ist noch nicht da: Die Skill-Ordner werden neu gelesen und die Skills von {1} Webadresse(n) neu heruntergeladen …",
+            ["The skill {0} is not here yet: reading the skill folders again…"] = "Der Skill {0} ist noch nicht da: Die Skill-Ordner werden neu gelesen …",
+            ["Found the skill {0} in {1}."] = "Skill {0} in {1} gefunden.",
+            ["The skill {0} is switched off in the settings (Settings → Skills)."] = "Der Skill {0} ist in den Einstellungen ausgeschaltet (Einstellungen → Skills).",
+            ["The skill {0} cannot be used: {1}"] = "Der Skill {0} kann nicht verwendet werden: {1}",
+            ["There is no skill named {0} in your skill sources (checked again just now)."] = "In Ihren Skill-Quellen gibt es keinen Skill namens {0} (eben neu geprüft).",
+            ["Did you mean {0}?"] = "Meinten Sie {0}?",
+            ["Available: {0}."] = "Verfügbar: {0}.",
+            ["No skills are available yet."] = "Es sind noch keine Skills verfügbar.",
+            ["Not reachable: {0}."] = "Nicht erreichbar: {0}.",
+            ["To install a skill from a web address, a folder or a zip file: /skill <address>."] =
+                "Einen Skill von einer Webadresse, aus einem Ordner oder einer Zip-Datei installieren: /skill <Adresse>.",
+            ["Your skills:"] = "Ihre Skills:",
+            ["No skills yet."] = "Noch keine Skills.",
+            ["`/skill name text` starts a skill – one that is not here yet is pulled from your skill sources first. `/skill address` installs skills from a web address, a folder, a zip file or a SKILL.md into your personal skills folder."] =
+                "`/skill name text` startet einen Skill – einer, der noch nicht da ist, wird zuerst aus Ihren Skill-Quellen geholt. `/skill adresse` installiert Skills von einer Webadresse, aus einem Ordner, einer Zip-Datei oder einer SKILL.md in Ihren persönlichen Skill-Ordner.",
+            ["Plug-in folder"] = "Plug-in-Ordner",
+            ["Skills folder"] = "Skill-Ordner",
+            ["Web server"] = "Webserver",
+            ["Project folder"] = "Projektordner",
+            ["Personal"] = "Persönlich",
+            ["Installed into your personal skills folder ({0}):"] = "In Ihren persönlichen Skill-Ordner installiert ({0}):",
+            ["updated: the previous version was replaced"] = "aktualisiert: die bisherige Version wurde ersetzt",
+            ["Start it with `/name` or `/skill name`."] = "Starten mit `/name` oder `/skill name`.",
+            ["Not installed:"] = "Nicht installiert:",
+            ["Nothing installed from {0}: {1}"] = "Nichts von {0} installiert: {1}",
+            ["Nothing installed from {0}: it contains no SKILL.md."] = "Nichts von {0} installiert: Es enthält keine SKILL.md.",
+            ["{0}: a second skill named {1}"] = "{0}: ein zweiter Skill namens {1}",
+            ["Nothing installed from {0}:"] = "Nichts von {0} installiert:",
+            ["Nothing installed from {0}: the folder or file does not exist."] = "Nichts von {0} installiert: Der Ordner bzw. die Datei existiert nicht.",
+            ["Nothing installed from {0}: give a folder, a zip file, a SKILL.md or a web address."] =
+                "Nichts von {0} installiert: Bitte einen Ordner, eine Zip-Datei, eine SKILL.md oder eine Webadresse angeben.",
+            ["The folder contains more than {0} files."] = "Der Ordner enthält mehr als {0} Dateien.",
+            ["Installing skills from {0}…"] = "Skills von {0} werden installiert …",
             // prefill (becomes the user's message)
             ["Regarding this code{0}:"] = "Zu diesem Code{0}:",
             ["Regarding the active editor ({0}): "] = "Zum aktiven Editor ({0}): ",

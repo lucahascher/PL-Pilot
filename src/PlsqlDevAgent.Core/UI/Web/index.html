@@ -188,6 +188,9 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 #btnSend:hover { background: var(--hover); color: var(--fg); }
 #btnSend.ready { color: var(--fg); }
 #btnSend.stop { color: var(--fg); }
+#btnQueue { background: transparent; color: var(--fg); padding: 3px; border-radius: 5px; line-height: 0; }
+#btnQueue:hover { background: var(--hover); }
+#btnQueue:not(.show) { display: none; }
 .hint { color: var(--desc); font-size: 11px; margin-top: 4px; display: none; align-items: center; gap: 6px; }
 .hint.busy { display: flex; }
 .hint .act { color: var(--fg); white-space: nowrap; }
@@ -236,6 +239,19 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 .tasks li.in_progress .ic { color: var(--focus); }
 .tasks li.completed { color: var(--desc); text-decoration: line-through; }
 .tasks li.completed .ic { color: var(--success); }
+/* messages typed while the agent works: they wait above the input until its current step has finished */
+.queue { display: none; margin: 0 8px; border: 1px solid var(--widget-border); border-bottom: none; border-radius: 6px 6px 0 0; background: var(--widget); font-size: 12px; padding: 2px 0 4px; }
+.queue.show { display: block; }
+.tasks.show + .queue.show { border-radius: 0; }
+.queue .qhead { display: flex; align-items: center; gap: 5px; padding: 2px 8px; color: var(--desc); }
+.queue .qitem { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 27px; }
+.queue .qtext { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.queue .qtext:hover { text-decoration: underline; }
+.queue .qnote { color: var(--desc); white-space: nowrap; }
+.queue .qitem button.icon { color: var(--desc); padding: 1px; }
+.queue .qitem button.icon:hover { color: var(--fg); }
+.msg.user.queued .content { border-style: dashed; }
+.tag.sent { color: var(--desc); border-color: var(--widget-border); }
 .substeps { margin: -2px 0 6px 20px; font-size: 12px; color: var(--desc); border-left: 1px solid var(--widget-border); padding-left: 8px; }
 .substeps div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: Consolas, "Courier New", monospace; }
 .endbar { display: flex; gap: 6px; align-items: center; }
@@ -337,6 +353,14 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 #skillsList .sk-desc { color: var(--desc); margin: 1px 0 0 22px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 #skillsList .skill.bad .sk-desc { color: var(--error); }
 #shareResult.bad { color: var(--error); }
+#memoryList { max-width: 560px; font-size: 12px; }
+#memoryList.off { opacity: .55; }
+#memoryList .mem { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; border-top: 1px solid var(--border); }
+#memoryList .mem:last-child { border-bottom: 1px solid var(--border); }
+#memoryList .mem .mtext { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+#memoryList .mem .mmeta { color: var(--desc); white-space: nowrap; }
+#memoryList .mem button.icon { color: var(--desc); padding: 1px; flex: none; }
+#memoryList .mem button.icon:hover { color: var(--fg); }
 .settings-foot { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--border); flex: none; }
 .settings-foot .spacer { flex: 1; }
 .small { font-size: 12px; color: var(--desc); }
@@ -377,6 +401,7 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
   <div id="popup"></div>
   <div id="txn" class="txn"></div>
   <div id="tasks" class="tasks open"></div>
+  <div id="queue" class="queue"></div>
   <div class="inputbox">
     <div class="winrow" id="winRow"><button class="winchip" id="winChip"></button><button class="winchip target hidden" id="targetChip"></button></div>
     <textarea id="input" rows="1" placeholder="Ask PL/Pilot, / for commands, @ to attach"></textarea>
@@ -387,6 +412,7 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
       <span class="meter" id="meter" title="Context used by this conversation"><span class="bar"><i></i></span><span id="meterText"></span></span>
       <span class="spacer"></span>
       <span class="model" id="modelLabel" title="Model (change in the settings)"></span>
+      <button id="btnQueue"></button>
       <button id="btnSend" title="Send (Enter)"></button>
     </div>
   </div>
@@ -458,6 +484,14 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
     <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Confirm Slow Queries (s)</div><div class="s-desc">Before a query of the agent runs, Oracle estimates its runtime (the query is not executed for that). At or above this many seconds you are asked first, because a running statement cannot be stopped. 0 = never ask.</div><input id="ConfirmSlowQuerySeconds" type="number" min="0"></div>
     <div class="setting check"><div class="s-title"><span class="s-cat">Agent: </span>Compiler Warnings</div><label><input type="checkbox" id="CompilerWarnings"><span class="s-desc">When the agent compiles PL/SQL, the Oracle compiler warnings (PLSQL_WARNINGS) are turned on and reported to it. The unit keeps this setting; warnings your settings treat as errors stay errors.</span></label></div>
     <div class="setting check"><div class="s-title"><span class="s-cat">Agent: </span>Suggest Objects After @</div><label><input type="checkbox" id="MentionSuggestions"><span class="s-desc">Typing @ in the input box looks up matching database objects (two small queries each time you pause typing). Off: no database queries while you type; @NAME still attaches the object when you send the message.</span></label></div>
+
+    <h4>Memory</h4>
+    <div class="setting check"><div class="s-title"><span class="s-cat">Memory: </span>Use Memory</div><label><input type="checkbox" id="MemoryEnabled"><span class="s-desc">The agent remembers what makes your daily work faster – how you work, facts about your environment and techniques it worked out with effort – across all chats on this PC (one memory for all chats and projects). It saves entries itself, merges them when it learns more and removes outdated ones; you can also ask it to remember or forget something. The entries are sent with every request. Off: the memory is neither used nor changed; saved entries are kept until you delete them.</span></label></div>
+    <div class="setting"><div class="s-title"><span class="s-cat">Memory: </span>Keep Entries (days)</div><div class="s-desc">Entries that were not saved or updated for this many days are deleted. 0 = keep until deleted.</div><input id="MemoryRetentionDays" type="number" min="0" max="3650"></div>
+    <div class="setting"><div class="s-title"><span class="s-cat">Memory: </span>Saved Entries</div>
+      <div id="memoryInfo" class="s-desc"></div>
+      <div id="memoryList"></div>
+      <div class="row" style="align-items:center;margin-top:6px"><button id="btnDeleteMemories">Delete All Memories</button><span id="memoryResult" class="small"></span></div></div>
 
     <h4>External Tools (MCP)</h4>
     <div class="setting"><div class="s-title"><span class="s-cat">MCP: </span>Team Configuration</div>
@@ -563,6 +597,17 @@ const DE = {
   'Ask PL/Pilot, / for commands, @ to attach': 'PL/Pilot fragen – / für Befehle, @ zum Anhängen',
   'Describe the task: the agent investigates (read-only) and proposes a plan': 'Aufgabe beschreiben: Der Agent untersucht (nur lesend) und schlägt einen Plan vor',
   'Stop (Esc)': 'Stoppen (Esc)', 'Send (Enter)': 'Senden (Eingabe)', 'Working…  Esc to stop': 'Arbeitet…  Esc zum Stoppen',
+  // messages typed while the agent works (queue)
+  'Add a message: the agent reads it after its current step (Enter)': 'Nachricht nachreichen – wird nach dem aktuellen Schritt gelesen',
+  'Type your answer to the question above (Enter), or click an option': 'Antwort auf die Frage oben eingeben (Eingabe) oder eine Option anklicken',
+  'Queue (Enter): the agent reads the message after its current step': 'Einreihen (Eingabe): Der Agent liest die Nachricht nach seinem aktuellen Schritt',
+  'Waiting: the agent reads it after its current step': 'Wartet: Der Agent liest sie nach seinem aktuellen Schritt',
+  '{0} waiting: the agent reads them after its current step': '{0} wartend: Der Agent liest sie nach seinem aktuellen Schritt',
+  'Click a message to edit it, ↑ in the empty input box edits the last one. Esc stops the agent and puts them back into the input box.':
+    'Nachricht anklicken zum Bearbeiten, ↑ im leeren Eingabefeld bearbeitet die letzte. Esc stoppt den Agenten und legt sie zurück ins Eingabefeld.',
+  'Click to edit (takes it out of the queue)': 'Klicken zum Bearbeiten (nimmt sie aus der Warteschlange)', 'Remove from the queue': 'Aus der Warteschlange entfernen',
+  'runs when the request has finished': 'läuft, wenn die Anfrage fertig ist', 'during the run': 'während der Arbeit',
+  'Sent while the agent was working: it read the message after its step and went on with it': 'Gesendet, während der Agent arbeitete: Er hat die Nachricht nach seinem Schritt gelesen und damit weitergearbeitet',
   'Waiting for the model': 'Warten auf das Modell', 'Thinking': 'Denkt nach', 'Writing': 'Schreibt', 'Waiting for your approval': 'Wartet auf Ihre Zustimmung',
   'Working': 'Arbeitet', 'tokens': 'Tokens', 'Changes: {0}': 'Änderungen: {0}', 'Objects that also have local files are changed here (your choice in this chat). Click to be asked again.': 'Objekte, die es auch als lokale Dateien gibt, werden hier geändert (Ihre Wahl in diesem Chat). Klicken, um erneut gefragt zu werden.', 'Waiting for your answer': 'Wartet auf Ihre Antwort', 'Other answer…': 'Andere Antwort…', 'Answer: {0}': 'Antwort: {0}', 'step {0}': 'Schritt {0}', 'Esc to stop': 'Esc zum Stoppen',
   'Worked {0}': 'Gearbeitet: {0}', '1 model turn': '1 Modell-Durchlauf', '{0} model turns': '{0} Modell-Durchläufe', '1 tool call': '1 Tool-Aufruf', '{0} tool calls': '{0} Tool-Aufrufe',
@@ -713,6 +758,17 @@ const DE = {
   'Delete Saved Chats Now': 'Gespeicherte Chats jetzt löschen',
   'Delete all saved chats and the prompt history now?': 'Alle gespeicherten Chats und den Eingabeverlauf jetzt löschen?',
   'Chat history is turned off (Settings → Local data).': 'Der Chatverlauf ist ausgeschaltet (Einstellungen → Lokale Daten).',
+  // memory across chats
+  'Memory': 'Gedächtnis', 'Memory:': 'Gedächtnis:', 'Memory: ': 'Gedächtnis: ', 'Use Memory': 'Gedächtnis verwenden',
+  'The agent remembers what makes your daily work faster – how you work, facts about your environment and techniques it worked out with effort – across all chats on this PC (one memory for all chats and projects). It saves entries itself, merges them when it learns more and removes outdated ones; you can also ask it to remember or forget something. The entries are sent with every request. Off: the memory is neither used nor changed; saved entries are kept until you delete them.':
+    'Der Agent merkt sich, was Ihre tägliche Arbeit schneller macht – wie Sie arbeiten, Fakten über Ihre Umgebung und Techniken, die er sich mühsam erarbeitet hat –, und zwar über alle Chats auf diesem PC hinweg (ein Gedächtnis für alle Chats und Projekte). Er legt Einträge selbst an, führt sie zusammen, wenn er mehr erfährt, und entfernt veraltete; Sie können ihn auch bitten, sich etwas zu merken oder etwas zu vergessen. Die Einträge werden mit jeder Anfrage mitgeschickt. Aus: Das Gedächtnis wird weder verwendet noch verändert; gespeicherte Einträge bleiben erhalten, bis Sie sie löschen.',
+  'Keep Entries (days)': 'Einträge aufbewahren (Tage)',
+  'Entries that were not saved or updated for this many days are deleted. 0 = keep until deleted.': 'Einträge, die so viele Tage nicht gespeichert oder aktualisiert wurden, werden gelöscht. 0 = aufbewahren, bis sie gelöscht werden.',
+  'Saved Entries': 'Gespeicherte Einträge', 'Delete All Memories': 'Gesamtes Gedächtnis löschen', 'Delete this entry': 'Diesen Eintrag löschen',
+  'Workflow': 'Arbeitsweise', 'Environment': 'Umgebung', 'Technique': 'Technik',
+  '{0} entries, {1} of {2} characters. File: {3}': '{0} Einträge, {1} von {2} Zeichen. Datei: {3}',
+  'No entries yet. The agent saves what it learns; you can also ask it to remember something.': 'Noch keine Einträge. Der Agent speichert, was er lernt; Sie können ihn auch bitten, sich etwas zu merken.',
+  'Delete everything the agent remembers? This cannot be undone.': 'Alles löschen, was sich der Agent gemerkt hat? Das lässt sich nicht rückgängig machen.',
   'Separate Session': 'Eigene Sitzung', 'Use a separate database session for the agent, so it does not touch your transaction.': 'Eine eigene Datenbanksitzung für den Agent verwenden, damit er Ihre Transaktion nicht berührt.',
   'Auto Approve Editor Edits': 'Editor-Änderungen automatisch zulassen', 'Apply editor edits without asking.': 'Editor-Änderungen ohne Rückfrage übernehmen.',
   'Auto Approve SQL': 'SQL automatisch zulassen', 'Execute SQL and compile without asking. DROP, DELETE and TRUNCATE always ask.': 'SQL ohne Rückfrage ausführen und kompilieren. Bei DROP, DELETE und TRUNCATE wird immer gefragt.',
@@ -793,7 +849,7 @@ function t(en, ...args) {
 const tr = t; // alias for places where 't' is used as a variable name
 /** Translates the static texts, placeholders and tooltips outside the chat messages. */
 function applyI18n() {
-  const skip = '#messages, #chatList, #popup, #tasks, #txn, #ctx, #modelLabel, #meter, #hint, #guard, #btnMode, #promptState, #rulesInfo, #testResult, #ctxDetect, #edInfo, #edTitle, #mcpList, #mcpError, #mcpTeamInfo, #skillsList, #skillsInfo, #shareResult, #teamInfo, script, style';
+  const skip = '#messages, #chatList, #popup, #tasks, #queue, #memoryList, #memoryInfo, #memoryResult, #txn, #ctx, #modelLabel, #meter, #hint, #guard, #btnMode, #promptState, #rulesInfo, #testResult, #ctxDetect, #edInfo, #edTitle, #mcpList, #mcpError, #mcpTeamInfo, #skillsList, #skillsInfo, #shareResult, #teamInfo, script, style';
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT,
     { acceptNode: n => n.parentElement && !n.parentElement.closest(skip) && n.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
   const nodes = [];
@@ -804,7 +860,7 @@ function applyI18n() {
     n.nodeValue = n.__en.replace(key, t(key));
   });
   document.querySelectorAll('[placeholder], [title]').forEach(e => {
-    if (e.closest(skip) || e.id === 'input' || e.id === 'btnSend') return;
+    if (e.closest(skip) || e.id === 'input' || e.id === 'btnSend' || e.id === 'btnQueue') return;
     ['placeholder', 'title'].forEach(a => {
       if (!e.hasAttribute(a)) return;
       if (e['__en_' + a] === undefined) e['__en_' + a] = e.getAttribute(a);
@@ -821,6 +877,7 @@ function setLang(l) {
   setGuard(guardState);
   setUsage(lastUsage);
   renderTxn();
+  renderQueue(queueItems);
   if (messagesEl.querySelector('.empty')) showEmpty();
 }
 let assistants = {};   // id -> {el, raw, reasoning, contentEl, reasonEl}
@@ -922,8 +979,12 @@ function renderMode() {
   const b = $('btnMode');
   b.className = 'mode' + (mode === 'plan' ? ' plan' : '');
   b.innerHTML = icon(mode === 'plan' ? 'plan' : 'agent') + '<span>' + (mode === 'plan' ? 'Plan' : 'Agent') + '</span>' + icon('chevdown');
-  inputEl.placeholder = mode === 'plan'
-    ? t('Describe the task: the agent investigates (read-only) and proposes a plan')
+  updatePlaceholder();
+}
+function updatePlaceholder() {
+  inputEl.placeholder = busy && document.querySelector('.approval.question:not(.done)') ? t('Type your answer to the question above (Enter), or click an option')
+    : busy ? t('Add a message: the agent reads it after its current step (Enter)')
+    : mode === 'plan' ? t('Describe the task: the agent investigates (read-only) and proposes a plan')
     : t('Ask PL/Pilot, / for commands, @ to attach');
 }
 $('btnMode').onclick = () => { mode = mode === 'plan' ? 'agent' : 'plan'; renderMode(); inputEl.focus(); };
@@ -937,6 +998,46 @@ function renderTasks(items) {
     '<span class="now">' + (cur ? esc(cur.content) : done === items.length ? t('All done') : '') + '</span></div><ul>' +
     items.map(t => '<li class="' + t.status + '">' + icon(t.status === 'completed' ? 'check' : t.status === 'in_progress' ? 'circledot' : 'circle') + '<span>' + esc(t.content) + '</span></li>').join('') + '</ul>';
   box.querySelector('.thead').onclick = () => { tasksOpen = !tasksOpen; box.classList.toggle('open', tasksOpen); };
+}
+// ---------------------------------------------------------------- messages typed while the agent works (queue)
+// The host owns the queue and sends its state after every change; the agent reads the messages after its current
+// step (a slash command runs as a request of its own when the current one has finished).
+let queueItems = [];
+function renderQueue(items) {
+  queueItems = items || [];
+  const box = $('queue');
+  if (!queueItems.length) { box.className = 'queue'; box.innerHTML = ''; return; }
+  box.className = 'queue show';
+  const n = queueItems.length;
+  box.innerHTML = '<div class="qhead">' + icon('history') + '<span>' + esc(n === 1 ? t('Waiting: the agent reads it after its current step') : t('{0} waiting: the agent reads them after its current step', n)) + '</span></div>';
+  box.querySelector('.qhead').title = t('Click a message to edit it, ↑ in the empty input box edits the last one. Esc stops the agent and puts them back into the input box.');
+  queueItems.forEach(q => {
+    const row = el('div', 'qitem');
+    const text = el('span', 'qtext');
+    text.textContent = q.text.replace(/\s+/g, ' ');
+    text.title = q.text + '\n\n' + t('Click to edit (takes it out of the queue)');
+    text.onclick = () => editQueued(q.id);
+    row.appendChild(text);
+    if (q.command) row.appendChild(el('span', 'qnote', esc(t('runs when the request has finished'))));
+    const x = el('button', 'icon', icon('close'));
+    x.title = t('Remove from the queue');
+    x.onclick = () => send({ type: 'queue_remove', id: q.id });
+    row.appendChild(x);
+    box.appendChild(row);
+  });
+}
+/** Takes a queued message back into the input box (the host answers with "prefill" if the agent has not read it yet). */
+function editQueued(id) { send({ type: 'queue_remove', id, edit: true }); inputEl.focus(); }
+/** A queued message the agent has read in the running request: shown where it went into the conversation. */
+function addQueuedUser(text) {
+  const m = el('div', 'msg user queued', head('user'));
+  const tag = el('span', 'tag sent', esc(t('during the run')));
+  tag.title = t('Sent while the agent was working: it read the message after its step and went on with it');
+  m.querySelector('.msg-head').appendChild(tag);
+  m.appendChild(el('div', 'content', md(text)));
+  append(m);
+  needHead = true;
+  if (!replaying) { stick = true; toBottom(); }
 }
 function subtaskStep(m) {
   const d = tools[m.callId]; if (!d) return;
@@ -1430,12 +1531,14 @@ function question(m) {
   if (toolEl) toolEl.after(card); else append(card);
   if (run) runAct('question');
   if (!replaying) { stick = true; toBottom(); }
+  updatePlaceholder();
 }
 function finishQuestion(id, text, cancelled) {
   const card = questions[id]; if (!card || card.classList.contains('done')) return;
   card.classList.add('done');
   const actions = card.querySelector('.aactions'); if (actions) actions.remove();
   card.appendChild(el('div', 'verdict ' + (cancelled ? 'bad' : 'ok'), icon(cancelled ? 'error' : 'check') + esc(cancelled ? t('Cancelled') : t('Answer: {0}', text))));
+  updatePlaceholder();
   if (run && run.act === 'question') runAct('tool', run.detail);
   follow();
 }
@@ -1472,7 +1575,7 @@ function showEndbar() {
 }
 function retry() {
   if (busy) return;
-  const users = messagesEl.querySelectorAll('.msg.user');
+  const users = messagesEl.querySelectorAll('.msg.user:not(.queued)'); // queued messages belong to the request before them
   const last = users[users.length - 1]; if (!last) return;
   while (last.nextSibling) last.nextSibling.remove();
   last.querySelectorAll('.chips').forEach(c => c.remove());
@@ -1485,6 +1588,11 @@ function setBusy(b) {
   btn.innerHTML = icon(b ? 'stop' : 'send');
   btn.title = b ? t('Stop (Esc)') : t('Send (Enter)');
   btn.className = b ? 'stop' : (inputEl.value.trim() ? 'ready' : '');
+  const q = $('btnQueue');
+  q.innerHTML = icon('send');
+  q.title = t('Queue (Enter): the agent reads the message after its current step');
+  q.classList.toggle('show', b && !!inputEl.value.trim());
+  updatePlaceholder();
   const hint = $('hint');
   hint.className = 'hint' + (b ? ' busy' : '');
   if (b && !replaying) startRun(); else { endRun(); hint.innerHTML = ''; }
@@ -1565,6 +1673,7 @@ function autosize() {
   inputEl.style.height = 'auto';
   inputEl.style.height = Math.min(inputEl.scrollHeight, window.innerHeight * 0.4) + 'px';
   if (!busy) $('btnSend').className = inputEl.value.trim() ? 'ready' : '';
+  $('btnQueue').classList.toggle('show', busy && !!inputEl.value.trim()); // while the agent works the send button is Stop
 }
 function closePopup() { pop.open = false; popup.className = ''; popup.innerHTML = ''; }
 function showPopup(kind, items, start, q) {
@@ -1633,8 +1742,10 @@ inputEl.addEventListener('keydown', e => {
     if ((e.key === 'Enter' || e.key === 'Tab') && pop.items.length) { e.preventDefault(); choose(pop.active); return; }
     if (e.key === 'Escape') { e.preventDefault(); closePopup(); return; }
   }
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) submit(); return; }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); return; } // while busy: queued
   if (e.key === 'Escape' && busy) { send({ type: 'stop' }); return; }
+  // like the prompt history, but for the message that is still waiting: take the last one back to edit it
+  if (e.key === 'ArrowUp' && !inputEl.value && queueItems.length) { e.preventDefault(); editQueued(queueItems[queueItems.length - 1].id); return; }
   const browsing = !inputEl.value || inputEl.value === prompts[promptIdx];   // never overwrite text being typed
   if (e.key === 'ArrowUp' && prompts.length && browsing && inputEl.selectionStart === inputEl.selectionEnd && !inputEl.value.slice(0, inputEl.selectionStart).includes('\n')) {
     e.preventDefault();
@@ -1659,10 +1770,14 @@ function submit() {
     send({ type: 'command', name: action.name });
     return;
   }
+  // the agent is working: the message waits above the input box until its current step has finished (the host
+  // sends the queue); it shows up in the chat when the agent reads it
+  if (busy) { send({ type: 'send', text, mode, queued: true }); return; }
   addUser(text, mode);
   send({ type: 'send', text, mode });
 }
 $('btnSend').onclick = () => { if (busy) send({ type: 'stop' }); else submit(); };
+$('btnQueue').onclick = () => { submit(); inputEl.focus(); };
 $('btnNew').onclick = () => { if (busy && !confirm(t('Stop the running request and start a new chat?'))) return; send({ type: 'new_chat' }); showEmpty(); };
 $('btnSettings').onclick = () => send({ type: 'get_settings' });
 $('btnDeleteHistory').onclick = () => { if (confirm(t('Delete all saved chats and the prompt history now?'))) { $('historyResult').textContent = ''; send({ type: 'delete_history' }); } };
@@ -1729,7 +1844,7 @@ const FIELDS = ['BaseUrl', 'ApiKey', 'Model', 'Temperature', 'MaxTokens', 'Conte
   'UseSystemProxy', 'TrustedCertificates', 'RequestUsage', 'WorkspaceDir', 'ExtraInstructions', 'CompanyRulesPath', 'CompanyRulesEnabled', 'SkillsEnabled', 'SkillsPath', 'SkillsWindowsLogin',
   'McpConfigPath', 'CustomCommands', 'MaxSteps', 'AutoContinue', 'MaxAutoContinues', 'SubtaskMaxSteps', 'SubtaskModel',
   'MaxQueryRows', 'ConfirmSlowQuerySeconds', 'CompilerWarnings', 'MentionSuggestions', 'ProtectedConnections', 'BackupBeforeChanges',
-  'SaveChatHistory', 'ChatHistoryContent', 'ChatRetentionDays', 'BackupRetentionDays', 'LogRetentionDays',
+  'SaveChatHistory', 'ChatHistoryContent', 'ChatRetentionDays', 'BackupRetentionDays', 'LogRetentionDays', 'MemoryEnabled', 'MemoryRetentionDays',
   'ReadOnlyMode', 'SeparateSession', 'UseDbaViews', 'DisableParallel', 'AutoApproveEditorEdits', 'AutoApproveSql', 'AutoApproveFileWrites', 'DevTools', 'Theme', 'Language'];
 let settingsBase = {};
 function openSettings(cfg) {
@@ -1842,7 +1957,36 @@ function updateToggles() {
   $('rulesInfo').classList.toggle('off', !rules);
   $('SkillsPath').parentElement.classList.toggle('off', !skills);
   $('skillsList').classList.toggle('off', !skills);
+  $('memoryList').classList.toggle('off', !$('MemoryEnabled').checked);
 }
+
+// ---------------------------------------------------------------- memory across chats
+const MEMORY_KINDS = { workflow: 'Workflow', environment: 'Environment', technique: 'Technique' };
+function renderMemories(m) {
+  const items = m.items || [];
+  const num = n => Number(n).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
+  $('memoryInfo').textContent = items.length
+    ? t('{0} entries, {1} of {2} characters. File: {3}', items.length, num(m.chars), num(m.max), m.file)
+    : t('No entries yet. The agent saves what it learns; you can also ask it to remember something.');
+  $('memoryResult').textContent = m.info || '';
+  const box = $('memoryList');
+  box.innerHTML = '';
+  items.forEach(it => {
+    const row = el('div', 'mem');
+    row.appendChild(el('span', 'mmeta', esc(t(MEMORY_KINDS[it.kind] || it.kind)) + '<br>' + esc(it.updated)));
+    const text = el('span', 'mtext'); text.textContent = it.text; row.appendChild(text);
+    const x = el('button', 'icon', icon('trash'));
+    x.title = t('Delete this entry');
+    x.onclick = () => { x.disabled = true; send({ type: 'memory_delete', id: it.id }); };
+    row.appendChild(x);
+    box.appendChild(row);
+  });
+  updateToggles();
+}
+$('btnDeleteMemories').onclick = () => {
+  if (confirm(t('Delete everything the agent remembers? This cannot be undone.'))) { $('memoryResult').textContent = ''; send({ type: 'memory_delete_all' }); }
+};
+$('MemoryEnabled').addEventListener('change', updateToggles);
 function renderSkills(m) {
   skillItems = m.items || [];
   skillsLoaded = true;
@@ -2130,7 +2274,11 @@ function onHost(m) {
       inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
       break;
     case 'user': addUser(m.text, m.mode, m.checkpoint); break;
-    case 'checkpoint': { const us = messagesEl.querySelectorAll('.msg.user'); setCheckpoint(us[us.length - 1], m.id); break; }
+    case 'checkpoint': { const us = messagesEl.querySelectorAll('.msg.user:not(.queued)'); setCheckpoint(us[us.length - 1], m.id); break; }
+    case 'user_queued': addQueuedUser(m.text); break;
+    case 'queue': renderQueue(m.items); break;
+    // the page showed a message as a new request, but the agent was busy already: it waits in the queue instead
+    case 'user_retract': { const us = messagesEl.querySelectorAll('.msg.user:not(.queued)'); const u = us[us.length - 1]; if (u && !u.dataset.checkpoint) u.remove(); break; }
     case 'rewind_plan': rewindPlan(m); break;
     case 'rewind_done': rewindDone(m); break;
     case 'rewound': rewound(m); break;
@@ -2243,6 +2391,7 @@ function onHost(m) {
     case 'cleared': showEmpty(); break;
     case 'chats': showChats(m); break;
     case 'history_deleted': prompts = []; promptIdx = 0; $('historyResult').textContent = m.text; break;
+    case 'memories': renderMemories(m); break;
     case 'replay': replay(m.events || []); break;
     case 'mention_results':
       if (pop.pendingQ === m.q && document.activeElement === inputEl)

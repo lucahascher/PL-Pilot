@@ -222,6 +222,9 @@ namespace PlsqlDevAgent.Agent
             }
         }
 
+        /// <summary>Reads one SKILL.md (its header is checked; problems are in Error).</summary>
+        internal static Skill ReadFile(string file, string source) => Read(file, source);
+
         private static Skill Read(string file, string source)
         {
             var skill = new Skill { File = file, Dir = Path.GetDirectoryName(file), Source = source };

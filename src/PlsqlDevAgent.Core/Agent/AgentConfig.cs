@@ -134,6 +134,12 @@ namespace PlsqlDevAgent.Agent
         /// <summary>Log entries older than this are deleted (0 = keep; the log is limited to 2 × 2 MB anyway).</summary>
         public int LogRetentionDays { get; set; } = 30;
 
+        // ---- memory across chats (MemoryStore) ----
+        /// <summary>The agent remembers the user's workflow, environment and techniques across all chats (save_memory). Off: neither used nor changed.</summary>
+        public bool MemoryEnabled { get; set; } = true;
+        /// <summary>Memory entries not saved or updated for this many days are deleted (0 = keep).</summary>
+        public int MemoryRetentionDays { get; set; } = 0;
+
         // ---- UI ----
         public int WindowX { get; set; } = -1;
         public int WindowY { get; set; } = -1;

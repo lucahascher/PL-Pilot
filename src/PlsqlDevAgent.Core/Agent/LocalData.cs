@@ -30,6 +30,7 @@ namespace PlsqlDevAgent.Agent
             Try("prompt history", () => PromptHistory.ApplySettings(cfg));
             Try("backups", () => { if (cfg.BackupRetentionDays > 0) BackupStore.DeleteOlderThan(DateTime.Now.AddDays(-cfg.BackupRetentionDays)); });
             Try("log", () => { if (cfg.LogRetentionDays > 0) Log.DeleteOlderThan(DateTime.Now.AddDays(-cfg.LogRetentionDays)); });
+            Try("memories", () => MemoryStore.Cleanup(cfg));
         }
 
         private static void Try(string what, Action action)

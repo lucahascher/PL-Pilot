@@ -35,7 +35,22 @@ namespace PlsqlDevAgent.Agent
         void Error(string message);
         void Notice(string message);
         void Busy(bool busy);
+        /// <summary>Queued messages of the user were handed to the model in the running request (after a step).</summary>
+        void QueuedDelivered(IReadOnlyList<QueuedMessage> items);
     }
+
+    /// <summary>A message the user sent while the agent was working; it waits until the current step has finished.</summary>
+    public sealed class QueuedMessage
+    {
+        public string Id { get; set; }
+        public string Text { get; set; }
+        public bool PlanMode { get; set; }
+        /// <summary>A slash command (own command, skill, MCP prompt): runs as a request of its own after the current one.</summary>
+        public bool IsCommand { get; set; }
+    }
+
+    /// <summary>How the last run ended (the chat window decides what happens with messages still queued).</summary>
+    public enum RunOutcome { Completed, Stopped, Failed }
 
     /// <summary>One conversation with the LLM, including the tool calling loop.</summary>
     public sealed class AgentSession : IDisposable
@@ -241,6 +256,92 @@ namespace PlsqlDevAgent.Agent
         /// <summary>Information for the model, sent with the next user message (e.g. "the user reverted your edit").</summary>
         public void AddNote(string note) => _notes.Enqueue(note);
 
+        // ------------------------------------------------------------------ messages sent while the agent works
+
+        /// <summary>
+        /// Start of the user message that carries queued messages into a running request. Such a message belongs to the
+        /// request it was sent in: it is no checkpoint, Retry and compaction go back to the request before it.
+        /// </summary>
+        public const string QueuedPrefix = "[Message from the user, sent while you were working";
+
+        // a real model (gemma4:31b) read "Also tell me X" as the new task and dropped the original question from its answer
+        internal const string QueuedHeader = QueuedPrefix + ". It arrived after your last step and belongs to the current request: " +
+            "the user's original request still applies unless this message changes or cancels it, so your final answer must cover " +
+            "both. If it corrects you or asks you to stop or do something else, follow it instead of your plan (and update the " +
+            "task list).]";
+
+        private readonly List<QueuedMessage> _queue = new List<QueuedMessage>();
+
+        /// <summary>Waits until the current step of the running request has finished (any thread).</summary>
+        public QueuedMessage Enqueue(string text, bool planMode, bool isCommand)
+        {
+            var item = new QueuedMessage { Id = "q" + Guid.NewGuid().ToString("N").Substring(0, 10), Text = text, PlanMode = planMode, IsCommand = isCommand };
+            lock (_queue) _queue.Add(item);
+            Log.Info($"Message queued while the agent works ({text.Length} chars{(isCommand ? ", command" : "")})");
+            return item;
+        }
+
+        /// <summary>Removes a queued message; null if it was already handed to the model.</summary>
+        public QueuedMessage RemoveQueued(string id)
+        {
+            lock (_queue)
+            {
+                var item = _queue.FirstOrDefault(q => q.Id == id);
+                if (item != null) _queue.Remove(item);
+                return item;
+            }
+        }
+
+        public List<QueuedMessage> QueuedMessages() { lock (_queue) return _queue.ToList(); }
+
+        public bool HasQueuedMessages { get { lock (_queue) return _queue.Count > 0; } }
+
+        /// <summary>
+        /// Takes the messages that go to the model together: the plain messages at the front of the queue, or a command at
+        /// the front alone (<paramref name="commands"/> = false: none then; a command never joins a running request).
+        /// </summary>
+        public List<QueuedMessage> TakeQueued(bool commands)
+        {
+            lock (_queue)
+            {
+                var taken = _queue.Count > 0 && _queue[0].IsCommand
+                    ? (commands ? new List<QueuedMessage> { _queue[0] } : new List<QueuedMessage>())
+                    : _queue.TakeWhile(q => !q.IsCommand).ToList();
+                _queue.RemoveRange(0, taken.Count);
+                return taken;
+            }
+        }
+
+        public List<QueuedMessage> TakeAllQueued()
+        {
+            lock (_queue)
+            {
+                var all = _queue.ToList();
+                _queue.Clear();
+                return all;
+            }
+        }
+
+        /// <summary>
+        /// Hands the plain messages the user queued during the last step to the model, as a user message after the tool
+        /// results (with their @mentions resolved). True if there were some.
+        /// </summary>
+        private async Task<bool> DeliverQueuedAsync()
+        {
+            var items = TakeQueued(commands: false);
+            if (items.Count == 0) return false;
+            var text = string.Join("\n\n", items.Select(q => q.Text.Trim()));
+            _ui.QueuedDelivered(items);
+            var (attachText, attachItems) = await Mentions.ResolveAsync(text, _ctx).ConfigureAwait(false);
+            if (attachItems.Count > 0) _ui.Attachments(attachItems);
+            _history.Add(new JObject { ["role"] = "user", ["content"] = QueuedHeader + "\n\n" + text + attachText });
+            Log.Info($"{items.Count} queued message(s) handed to the model after the step");
+            return true;
+        }
+
+        /// <summary>How the last run ended (set before the agent reports that it is idle).</summary>
+        public RunOutcome LastOutcome { get; private set; }
+
         /// <summary>A tool context for actions the user triggers in the UI (restore backup …), approvals are implicit.</summary>
         public ToolContext UserActionContext() => new ToolContext
         {
@@ -254,6 +355,7 @@ namespace PlsqlDevAgent.Agent
             _history.Clear();
             _alwaysAllow.Clear();
             while (_notes.TryDequeue(out _)) { }
+            TakeAllQueued();
             _systemPrompt = null;
             _ctx.ResetSchemaCache();
             _tasks = new JArray();
@@ -344,12 +446,15 @@ namespace PlsqlDevAgent.Agent
                 // database calls of this run stop waiting as soon as the user stops the agent
                 IdeCancellation.Current = ct;
                 var watch = MainThread.Watch(); // logs when PL/SQL Developer stops responding while the agent works
+                var outcome = RunOutcome.Failed;
                 try
                 {
                     await work(ct).ConfigureAwait(false);
+                    outcome = RunOutcome.Completed;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
+                    outcome = RunOutcome.Stopped;
                     Log.Info("Agent run cancelled by the user");
                     CloseDanglingToolCalls("Cancelled by the user.");
                     bool sqlStillRunning;
@@ -368,6 +473,11 @@ namespace PlsqlDevAgent.Agent
                     CloseDanglingToolCalls("Not executed.");
                     _ui.Error(ex.Message);
                 }
+                catch (CommandException ex) // e.g. /skill: no skill of that name
+                {
+                    CloseDanglingToolCalls("Not executed.");
+                    _ui.Error(ex.Message);
+                }
                 catch (Exception ex)
                 {
                     Log.Error("Agent run failed", ex);
@@ -377,6 +487,7 @@ namespace PlsqlDevAgent.Agent
                 finally
                 {
                     watch.Dispose();
+                    LastOutcome = outcome;
                     Interlocked.Exchange(ref _busy, 0);
                     _ui.Busy(false);
                 }
@@ -466,6 +577,11 @@ namespace PlsqlDevAgent.Agent
             foreach (var n in mcp.Notices) _ui.Notice(n);
             if (mcp.Signature != _mcp.Signature) _systemPrompt = null;
             _mcp = mcp;
+            // the memory is part of the system prompt: changed since the last request (by the agent, another chat or the
+            // settings) → rebuilt once; within a request the prompt stays as it is (the save_memory result has the change)
+            var memory = Config.MemoryEnabled ? MemoryStore.Signature : "off";
+            if (memory != _memorySignature) _systemPrompt = null;
+            _memorySignature = memory;
             var guard = CurrentGuard();
             // skills: read from their folders once per request (load_skill is only offered when there are some)
             _hasSkills = SkillsLoader.Available(Config).Count > 0;
@@ -603,7 +719,14 @@ namespace PlsqlDevAgent.Agent
                     var open = OpenTasks();
                     // "I start by reading the ticket." – and no tool call: the model announced its next step and forgot the call
                     bool announced = !cutOff && open.Count == 0 && AnnouncesNextStep(turn.Content);
-                    if (Config.AutoContinue && !planMode && continues < Config.MaxAutoContinues && progressSinceNudge && (open.Count > 0 || cutOff || announced))
+                    // the user sent a message meanwhile: the model handed the turn back, so that message is the next request
+                    // (the chat window sends it when this run has ended) – no self-prompting in between
+                    bool userWaiting = HasQueuedMessages;
+                    // open tasks, and the answer ends with a question to the user in its text (instead of ask_user)
+                    bool askedUser = !cutOff && open.Count > 0 && EndsWithQuestion(turn.Content);
+                    // "Soll ich diese Löschung durchführen?" – asking permission for the change (and often hiding a choice in it)
+                    bool asksPermission = !cutOff && open.Count == 0 && !guard.ReadOnly && AsksPermission(turn.Content);
+                    if (Config.AutoContinue && !planMode && !userWaiting && continues < Config.MaxAutoContinues && progressSinceNudge && (open.Count > 0 || cutOff || announced || asksPermission))
                     {
                         continues++;
                         progressSinceNudge = false;
@@ -612,14 +735,26 @@ namespace PlsqlDevAgent.Agent
                             : announced
                             ? $"{AutoContinuePrefix} You announced your next step but did not call a tool, so nothing happened. " +
                               "Call the tool now. If you are already finished, give the final answer instead."
+                            : asksPermission
+                            ? $"{AutoContinuePrefix} You ended by asking whether to carry out the change. Do not ask for permission: every change " +
+                              "is shown to the user for approval before it runs. First check your proposal for a choice only the user can make " +
+                              "(for example which of differing duplicate rows to keep, or which of several objects to change) – ask that with " +
+                              "ask_user (2–4 options, your recommendation first). Then, if the user's request asks for this change, carry it out " +
+                              "now with the tool. If the request only asked to show or explain something, end now without asking."
+                            : askedUser
+                            ? $"{AutoContinuePrefix} You ended with a question, but these tasks are still open:\n- {string.Join("\n- ", open)}\n" +
+                              "If it is a real decision only the user can make, ask it now with ask_user (2–4 options, your recommendation " +
+                              "first) – the user answers with a click and you continue. Otherwise do not ask: continue with the open tasks."
                             : $"{AutoContinuePrefix} You stopped, but these tasks are still open:\n- {string.Join("\n- ", open)}\n" +
-                              "Continue working on them now and update the task list as you go. If you are blocked or need a decision " +
-                              "from the user, say exactly what you need, and if a task is no longer needed, mark it completed.";
+                              "Continue working on them now and update the task list as you go. If you need a decision from the user, ask " +
+                              "it with ask_user; if you are blocked, say exactly what you need, and if a task is no longer needed, mark it completed.";
                         _history.Add(new JObject { ["role"] = "user", ["content"] = nudge });
                         _ui.Notice(cutOff
                             ? L.T("The answer was cut off, continuing automatically ({0}/{1}).", continues, Config.MaxAutoContinues)
                             : announced
                             ? L.T("The model announced a step but did not run it, continuing automatically ({0}/{1}).", continues, Config.MaxAutoContinues)
+                            : asksPermission
+                            ? L.T("The agent asked whether to carry out the change; continuing automatically – the change is shown to you for approval ({0}/{1}).", continues, Config.MaxAutoContinues)
                             : L.T("{0} open task(s), continuing automatically ({1}/{2}).", open.Count, continues, Config.MaxAutoContinues));
                         continue;
                     }
@@ -627,7 +762,7 @@ namespace PlsqlDevAgent.Agent
                         _ui.Notice(L.T("The answer was cut off because it reached the max tokens limit (Settings, Max tokens)."));
                     else if (string.IsNullOrWhiteSpace(turn.Content))
                         _ui.Notice(L.T("The model returned an empty answer."));
-                    else if (open.Count > 0 && !planMode && Config.AutoContinue)
+                    else if (open.Count > 0 && !planMode && Config.AutoContinue && !userWaiting)
                         _ui.Notice(L.T("The agent stopped with {0} open task(s). Send \"continue\" to let it go on.", open.Count));
                     break;
                 }
@@ -652,12 +787,12 @@ namespace PlsqlDevAgent.Agent
                     i += batch.Count;
                 }
 
-                // the model wrote its final answer and ticked off the last task in the same response: the request is done.
-                // Another model turn would only repeat the answer (the tool result cannot stop several local models from it)
-                if (calls.All(c => c.Name == "update_tasks") && _tasks.Count > 0 && OpenTasks().Count == 0
-                    && (turn.Content ?? "").Trim().Length >= FinalAnswerMinChars)
+                // the model wrote its final answer and ticked off the last task (or saved what it learned) in the same
+                // response: the request is done. Another model turn would only repeat the answer (the tool result cannot stop
+                // several local models from it) – unless saving the memory asks for a follow-up (merge similar entries)
+                if (IsFinalBookkeeping(calls) && (turn.Content ?? "").Trim().Length >= FinalAnswerMinChars)
                 {
-                    Log.Info("Final answer together with the completed task list: request finished");
+                    Log.Info("Final answer together with the completed task list / saved memory: request finished");
                     break;
                 }
 
@@ -688,6 +823,15 @@ namespace PlsqlDevAgent.Agent
                     Log.Info($"Task list note ({(changed ? "after a change" : $"{turnsSinceTasks} turns without an update")})");
                     turnsSinceTasks = 0;
                 }
+
+                // messages the user typed during this step: the model reads them before its next step (like a new
+                // request, but without ending this one); a message can change the direction, so the focus counter restarts
+                ct.ThrowIfCancellationRequested();
+                if (await DeliverQueuedAsync().ConfigureAwait(false))
+                {
+                    lookupTurns = 0;
+                    progressSinceNudge = true;
+                }
             }
         }
 
@@ -702,6 +846,39 @@ namespace PlsqlDevAgent.Agent
             if (text.Length == 0 || text.Length > 600 || text.EndsWith("?")) return false;
             var last = Regex.Split(text, @"(?<=[.!:])\s+").LastOrDefault(s => s.Trim().Length > 0) ?? text;
             return NextStepPattern.IsMatch(last) && !NotAStepPattern.IsMatch(last);
+        }
+
+        /// <summary>
+        /// The answer ends by asking permission to carry out the change it proposes ("Soll ich diese Löschung durchführen?",
+        /// "Shall I run this?") – every change is shown for approval anyway. Offers of something extra ("Soll ich auch einen
+        /// Index anlegen?") and questions about other things do not count.
+        /// </summary>
+        public static bool AsksPermission(string content)
+        {
+            var text = (content ?? "").TrimEnd();
+            var line = text.Substring(text.LastIndexOf('\n') + 1).Trim().Trim('*', '_', ' ');
+            if (!line.EndsWith("?")) return false;
+            var sentence = Regex.Split(line, @"(?<=[.!:])\s+").LastOrDefault(s => s.Trim().Length > 0) ?? line;
+            return PermissionPattern.IsMatch(sentence.Trim());
+        }
+
+        private static readonly Regex PermissionPattern = new Regex(
+            // "Soll ich diese Löschung durchführen?", "Soll ich das so anlegen?", "Möchten Sie, dass ich es ausführe?", "Soll ich fortfahren?"
+            @"^(?:soll(?:en)?\s+(?:ich|wir)|darf\s+ich|(?:möchten|wollen)\s+sie,?\s+dass\s+ich)\s+(?:" +
+            @"(?:das|dies|diese[nmrs]?|den|die|es|sie|ihn|so)\b[^?]*\b(?:ausführen|durchführen|anwenden|umsetzen|einspielen|übernehmen|vornehmen|" +
+            @"anlegen|erstellen|löschen|ändern|kompilieren|machen|ausführe|durchführe|anwende|umsetze|einspiele|übernehme|vornehme|anlege|" +
+            @"erstelle|lösche|ändere|kompiliere|mache)|(?:jetzt\s+|nun\s+)?(?:fortfahren|loslegen|weitermachen|beginnen))\b[^?]*\?$" +
+            // "Shall I run this?", "Do you want me to apply these changes?", "Should I go ahead?"
+            @"|^(?:(?:shall|should)\s+(?:i|we)|(?:do|would)\s+you\s+(?:want|like)\s+me\s+to|(?:may|can)\s+i)\s+(?:go\s+ahead|proceed|" +
+            @"(?:run|execute|apply|perform|carry\s+out|make|create|delete|compile)\s+(?:this|these|that|those|it|them|the)\b)[^?]*\?$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>The answer ends with a question to the user (its last line, ignoring closing markdown).</summary>
+        public static bool EndsWithQuestion(string content)
+        {
+            var text = (content ?? "").TrimEnd();
+            var last = text.Substring(text.LastIndexOf('\n') + 1).TrimEnd('*', '_', ' ', ')', '"', '“', '”', '»');
+            return last.EndsWith("?");
         }
 
         private static readonly Regex NextStepPattern = new Regex(
@@ -720,6 +897,20 @@ namespace PlsqlDevAgent.Agent
 
         /// <summary>Text length from which an answer sent with the last update_tasks counts as the final answer.</summary>
         public const int FinalAnswerMinChars = 200;
+
+        /// <summary>
+        /// The calls of a response are only bookkeeping at the end of a request: update_tasks that leaves no task open and/or
+        /// save_memory that saved without asking for a follow-up.
+        /// </summary>
+        private bool IsFinalBookkeeping(List<ToolCall> calls)
+        {
+            if (calls.Count == 0 || !calls.All(c => c.Name == "update_tasks" || c.Name == SaveMemoryTool.ToolName)) return false;
+            if (OpenTasks().Count > 0) return false;
+            if (calls.Any(c => c.Name == "update_tasks") && _tasks.Count == 0) return false;
+            var ids = new HashSet<string>(calls.Where(c => c.Name == SaveMemoryTool.ToolName).Select(c => c.Id));
+            return _history.Where(m => (string)m["role"] == "tool" && ids.Contains((string)m["tool_call_id"]))
+                .All(m => SaveMemoryTool.IsFinished((string)m["content"]));
+        }
 
         /// <summary>Model turns without update_tasks (and without a change) before the task list note.</summary>
         public const int TaskNoteAfterTurns = 3;
@@ -756,10 +947,14 @@ namespace PlsqlDevAgent.Agent
             .Where(t => !((guard.ReadOnly || planMode) && t.Mutating))
             .Where(t => !t.NeedsWorkspace || Config.HasWorkspace)
             .Where(t => t.Name != LoadSkillTool.ToolName || _hasSkills)
+            .Where(t => t.Name != SaveMemoryTool.ToolName || Config.MemoryEnabled)
             .ToList();
 
         /// <summary>The user has skills the agent may use (set at the start of each request).</summary>
         private bool _hasSkills;
+
+        /// <summary>State of the memory file the system prompt was built with (<see cref="MemoryStore.Signature"/>).</summary>
+        private string _memorySignature;
 
         private static bool CanRunInParallel(ToolCall call, List<AgentTool> tools) =>
             call.Name == RunSubtaskTool.ToolName || tools.FirstOrDefault(t => t.Name == call.Name) is McpTool m && m.CanRunInParallel;
@@ -771,7 +966,8 @@ namespace PlsqlDevAgent.Agent
         private async Task<string> RunSubtaskAsync(string task, string parentCallId, CancellationToken ct)
         {
             var tools = AllTools()
-                .Where(t => !t.Mutating && t.Name != "run_subtask" && t.Name != "update_tasks" && t.Name != AskUserTool.ToolName && t.Name != LoadSkillTool.ToolName)
+                .Where(t => !t.Mutating && t.Name != "run_subtask" && t.Name != "update_tasks" && t.Name != AskUserTool.ToolName && t.Name != LoadSkillTool.ToolName
+                            && t.Name != SaveMemoryTool.ToolName) // helpers read the memory (their prompt), only the agent changes it
                 .Where(t => !t.NeedsWorkspace || Config.HasWorkspace)
                 .ToList();
             var schemas = new JArray(tools.Select(t => t.ToOpenAiTool()));
@@ -1133,7 +1329,8 @@ namespace PlsqlDevAgent.Agent
             {
                 if ((string)_history[i]["role"] != "user") continue;
                 var c = (string)_history[i]["content"] ?? "";
-                if (c.StartsWith(AutoContinuePrefix)) continue; // self-prompts are not user requests
+                // self-prompts are not user requests, and messages queued during a request belong to that request
+                if (c.StartsWith(AutoContinuePrefix) || c.StartsWith(QueuedPrefix)) continue;
                 return c.StartsWith(SummaryPrefix) ? -1 : i;
             }
             return -1;

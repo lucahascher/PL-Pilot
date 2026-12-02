@@ -152,7 +152,7 @@ namespace PlsqlDevAgent.Agent
         /// <summary>
         /// "prompt" = sent to the LLM, "action" = handled by the plug-in (new, compact, help), "mcp" = a prompt of an MCP
         /// server (/server:prompt), filled in by the server before it is sent, "skill" = starts a skill (its instructions
-        /// are read when the message is sent).
+        /// are read when the message is sent), "skillcmd" = /skill (<see cref="SkillCommand"/>).
         /// </summary>
         public string Kind = "prompt";
         public string Source = "built-in";
@@ -189,6 +189,7 @@ namespace PlsqlDevAgent.Agent
             new ChatCommand { Name = "fix", Description = "Compile the active editor and fix all errors",
                 Prompt = "Compile the code in the active editor and fix all compilation errors (edit the editor, then compile again) until it compiles cleanly. " +
                          "If a runtime error stack (ORA-06512 lines) is given below, resolve it with resolve_error_stack and fix the cause instead. Explain briefly what was wrong.\n\n$ARGUMENTS" },
+            new ChatCommand { Name = SkillCommand.Name, Description = "Start a skill (pulled from your skill sources if it is not here yet), or install one from an address", Kind = "skillcmd" },
             new ChatCommand { Name = "new", Description = "Start a new chat", Kind = "action" },
             new ChatCommand { Name = "compact", Description = "Summarize the conversation to free context", Kind = "action" },
             new ChatCommand { Name = "help", Description = "List the available commands", Kind = "action" },
@@ -201,7 +202,7 @@ namespace PlsqlDevAgent.Agent
             foreach (var c in extra ?? Enumerable.Empty<ChatCommand>()) Add(result, c);
             // skills as read last (no folder is read here: this runs on the UI thread); they may replace a built-in prompt, not an action
             foreach (var s in SkillsLoader.Cached(cfg))
-                if (!BuiltIn.Any(b => b.Kind == "action" && b.Name == s.Name))
+                if (!BuiltIn.Any(b => (b.Kind == "action" || b.Kind == "skillcmd") && b.Name == s.Name))
                     Add(result, new ChatCommand { Name = s.Name, Description = Shorten(s.Description), Kind = "skill", Source = "skill", Skill = s });
             foreach (var line in (cfg.CustomCommands ?? "").Split('\n'))
             {

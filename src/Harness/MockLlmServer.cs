@@ -80,6 +80,7 @@ namespace PlsqlDevAgent.Harness
                 if (body.Contains("Task: PARALLEL research")) await Task.Delay(1500); // a slow model answer for the helpers
                 if (body.Contains("SLOWAFTERTOOL") && body.Contains("tool_call_id")) await Task.Delay(5000); // time to press Stop after a tool call
                 if (body.Contains("SLOWMODEL")) await Task.Delay(1500); // time to switch windows while the request runs
+                if (body.Contains("SLOWQUEUE") && !body.Contains("tool_call_id")) await Task.Delay(3000); // time to queue messages during the first step
 
                 await WriteAll(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n");
                 foreach (var chunk in Script(JObject.Parse(body)))
@@ -171,6 +172,71 @@ namespace PlsqlDevAgent.Harness
                     Delta(new JObject { ["content"] = "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>compile_plsql<｜tool▁sep｜>{\"source\":\"" + big }),
                     Delta(new JObject(), "length"),
                 });
+            }
+
+            // messages typed while the agent works: read after the step (QUEUETEST), the next request after a final answer
+            // (QUEUEFINAL, then QUEUEFOLLOW), back in the input box after Stop (QUEUESTOP)
+            if (request.Contains("QUEUEFOLLOW")) return Final("Follow-up answered.");
+            if (request.Contains("QUEUEFINAL")) return Final("First answer.");
+            if (request.Contains("QUEUETEST") || request.Contains("QUEUESTOP"))
+            {
+                var lastText = (string)last["content"] ?? "";
+                if (role == "user" && lastText.StartsWith("[Message from the user"))
+                    return Final("Understood: " + (lastText.Contains("DEPT") ? "I checked DEPT as well." : "noted."));
+                return role == "tool" ? Final("Checked EMP.") : ToolCall("qt_" + messages.Count, "run_query", new JObject { ["sql"] = "select count(*) from emp" });
+            }
+
+            // the model decides which rows to keep and asks permission in its text: the nudge makes it ask the choice instead
+            if (request.Contains("ASKPERM"))
+            {
+                if (role == "user" && ((string)last["content"] ?? "").StartsWith("[auto-continue] You ended by asking whether"))
+                    return ToolCall("ap_q", "ask_user", new JObject { ["question"] = "Welche Zeilen sollen bleiben?", ["options"] = new JArray("Die vollständigsten (empfohlen)", "Die ältesten") });
+                if (role == "tool") return Final("Erledigt mit der gewählten Regel.");
+                return Final("Ich lösche die Duplikate und behalte jeweils die kleinste ID.\n\n```sql\ndelete from t where id not in (select min(id) from t group by email)\n```\n\nSoll ich diese Löschung durchführen?");
+            }
+
+            // a question written into the answer while tasks are open: the nudge asks for ask_user; the answer completes the tasks
+            if (request.Contains("ASKTEXT"))
+            {
+                if (role == "user" && ((string)last["content"] ?? "").StartsWith("[auto-continue] You ended with a question"))
+                    return ToolCall("ak_q", "ask_user", new JObject { ["question"] = "Variante A oder B?", ["options"] = new JArray("A (empfohlen)", "B") });
+                if (taskUpdates >= 2) return Final("Fertig mit der gewählten Variante.");
+                if (calls.Contains("ask_user")) return ToolCall("ak_t2", "update_tasks", Tasks("completed|Variante wählen", "completed|Umsetzen"));
+                if (taskUpdates == 0) return ToolCall("ak_t1", "update_tasks", Tasks("in_progress|Variante wählen", "pending|Umsetzen"));
+                return Final("Ich habe beide Varianten vorbereitet. Soll ich Variante A oder B nehmen?");
+            }
+
+            // memory across chats: MEMSAVE saves an entry; MEMSIMILAR saves a similar one and merges both when the result
+            // points them out; MEMFORGET removes the first entry of the system prompt; MEMFINAL sends the final answer and
+            // save_memory in one response (the request must end there); MEMUSE answers from the system prompt
+            if (request.Contains("MEMUSE")) return Final(system.Contains("deploy.sql") ? "From memory: deploy.sql" : "Nothing in memory.");
+            if (request.Contains("MEMSAVE") || request.Contains("MEMSIMILAR") || request.Contains("MEMFORGET") || request.Contains("MEMFINAL"))
+            {
+                var result = role == "tool" ? (string)last["content"] ?? "" : "";
+                if (request.Contains("MEMSAVE"))
+                    return role == "tool" ? Final("Saved.") : ToolCall("mem_" + messages.Count, "save_memory",
+                        new JObject { ["memory"] = "Deployments: run deploy.sql from the share \\\\fs\\deploy, always in TEST first.", ["kind"] = "workflow" });
+                if (request.Contains("MEMSIMILAR"))
+                {
+                    if (role != "tool")
+                        return ToolCall("mem_" + messages.Count, "save_memory",
+                            new JObject { ["memory"] = "Deployments run deploy.sql from the share, first in TEST, then in PROD with the release ticket.", ["kind"] = "workflow" });
+                    if (!result.Contains("look like the same topic")) return Final("Merged.");
+                    var ids = System.Text.RegularExpressions.Regex.Matches(result, @"\bm[0-9a-f]{6}\b").Cast<System.Text.RegularExpressions.Match>().Select(m => m.Value).Distinct();
+                    return ToolCall("mem_" + messages.Count, "save_memory", new JObject
+                    {
+                        ["memory"] = "Deployments: run deploy.sql from \\\\fs\\deploy, first in TEST, then in PROD with the release ticket.",
+                        ["kind"] = "workflow", ["replaces"] = new JArray(ids),
+                    });
+                }
+                if (request.Contains("MEMFORGET"))
+                    return role == "tool" ? Final("Forgotten.") : ToolCall("mem_" + messages.Count, "save_memory",
+                        new JObject { ["remove"] = new JArray(System.Text.RegularExpressions.Regex.Match(system, @"\[(m[0-9a-f]{6}) ·").Groups[1].Value) });
+                return role == "tool" ? Final("REPEATED SUMMARY MEMFINAL") : Text("Summary MEMFINAL-UNIQUE: the order test data is complete. " +
+                        "ORDERS has 120 rows, ORDER_ITEMS 480, every order has at least one item and all prices are positive. The foreign keys " +
+                        "are enabled and validated, the sequences start above the highest ids, and the test package ORD_TEST_API compiles " +
+                        "without warnings. Next time the data can be reset with ORD_TEST_API.reset.")
+                    .Concat(ToolCall("mem_" + messages.Count, "save_memory", new JObject { ["memory"] = "Test data for orders lives in schema ORD_TEST.", ["kind"] = "environment" }));
             }
 
             // a small model stuck in a loop, with a leaked template token (gemma: "<channel|>")
@@ -372,7 +438,9 @@ namespace PlsqlDevAgent.Harness
                 var lastUserMsg = messages.OfType<JObject>().LastOrDefault(m => (string)m["role"] == "user");
                 if (lastUserMsg != null) LastUserContent = (string)lastUserMsg["content"] ?? "";
             }
-            var firstUser = messages.OfType<JObject>().LastOrDefault(m => (string)m["role"] == "user" && !((string)m["content"] ?? "").StartsWith("[auto-continue]"));
+            // the request: self-prompts and messages queued during the request belong to the request before them
+            var firstUser = messages.OfType<JObject>().LastOrDefault(m => (string)m["role"] == "user" && !((string)m["content"] ?? "").StartsWith("[auto-continue]")
+                && !((string)m["content"] ?? "").StartsWith("[Message from the user"));
             var request_ = (string)firstUser?["content"] ?? "";
             var flow = Flow(messages, system, request_, last);
             if (flow != null)

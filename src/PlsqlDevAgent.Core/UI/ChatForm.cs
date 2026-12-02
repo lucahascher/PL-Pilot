@@ -336,8 +336,19 @@ namespace PlsqlDevAgent.UI
                     break;
 
                 case "send":
-                    HandleSend((string)msg["text"] ?? "", (string)msg["mode"] == "plan");
+                    // queued = the page knew the agent is busy and did not show the message in the chat
+                    HandleSend((string)msg["text"] ?? "", (string)msg["mode"] == "plan", pageShown: (bool?)msg["queued"] != true);
                     break;
+
+                case "queue_remove":
+                {
+                    // removed, or taken back into the input box to edit it (null: the agent has read it already)
+                    var item = _session.RemoveQueued((string)msg["id"]);
+                    PostQueue();
+                    if (item != null && (bool?)msg["edit"] == true)
+                        Post(new JObject { ["type"] = "prefill", ["text"] = item.Text }, false);
+                    break;
+                }
 
                 case "command":
                     HandleAction((string)msg["name"]);
@@ -480,6 +491,32 @@ namespace PlsqlDevAgent.UI
 
                 case "delete_history":
                     DeleteHistory();
+                    break;
+
+                case "memories_list":
+                    PostMemories(null);
+                    break;
+
+                case "memory_delete":
+                {
+                    var id = (string)msg["id"];
+                    Task.Run(() =>
+                    {
+                        try { if (MemoryStore.Delete(_config, id)) Log.Info($"User deleted memory {id}"); }
+                        catch (Exception ex) { Log.Warn("Deleting a memory failed: " + ex.Message); }
+                        PostMemories(null);
+                    });
+                    break;
+                }
+
+                case "memory_delete_all":
+                    Task.Run(() =>
+                    {
+                        string text;
+                        try { text = L.T("Deleted memory entries: {0}.", MemoryStore.DeleteAll()); }
+                        catch (Exception ex) { text = ex.Message; }
+                        PostMemories(text);
+                    });
                     break;
 
                 case "get_settings":
@@ -701,26 +738,74 @@ namespace PlsqlDevAgent.UI
 
         // ------------------------------------------------------------------ sending, commands
 
-        private void HandleSend(string text, bool planMode)
+        /// <param name="pageShown">The page already shows the message in the chat (it did not know the agent is busy).</param>
+        /// <param name="fromQueue">A queued message sent after the run (already in the prompt history, the queue is not read again).</param>
+        private void HandleSend(string text, bool planMode, bool pageShown = true, bool fromQueue = false)
         {
             if (string.IsNullOrWhiteSpace(_config.BaseUrl) || string.IsNullOrWhiteSpace(_config.Model))
             {
                 Post(new JObject { ["type"] = "error", ["text"] = L.T("Please configure the LLM server and model first (Settings).") });
                 return;
             }
-            RememberPrompt(text);
+            if (!fromQueue) RememberPrompt(text);
             var cmd = Commands.Find(text, _config, out var args, _session.Mcp.PromptCommands());
             if (cmd != null && cmd.Kind == "action") { HandleAction(cmd.Name); return; }
 
             // the prompt of an MCP server is filled in by the server first (in the background, the agent shows busy);
             // "/server:prompt" of a configured server that is still connecting waits for it
-            Func<CancellationToken, Task<string>> expand = null;
             var mcpCommand = System.Text.RegularExpressions.Regex.Match(text, @"^\s*/(([\w-]+):[\w.-]+)(?:\s+([\s\S]*))?$");
-            if ((cmd != null && cmd.Kind == "mcp") || (cmd == null && mcpCommand.Success && _session.Mcp.IsServer(mcpCommand.Groups[2].Value)))
+            bool isMcp = (cmd != null && cmd.Kind == "mcp") || (cmd == null && mcpCommand.Success && _session.Mcp.IsServer(mcpCommand.Groups[2].Value));
+
+            // /skill without a name lists the skills, /skill <address> installs skills: no request, also while the agent works
+            if (cmd != null && cmd.Kind == "skillcmd" && ((args ?? "").Trim().Length == 0 || SkillCommand.IsAddress(args)))
+            {
+                if (pageShown) Post(new JObject { ["type"] = "user_retract" }, false); // the answer repeats the command
+                RunSkillListOrInstall((args ?? "").Trim());
+                return;
+            }
+
+            // the agent waits for the answer to its question (ask_user): text typed into the input box is that answer – queued,
+            // it would wait for the end of a step that cannot end without the answer
+            if (cmd == null && !isMcp && !fromQueue && AnswerPendingQuestion(text))
+            {
+                if (pageShown) Post(new JObject { ["type"] = "user_retract" }, false);
+                return;
+            }
+
+            // messages queued during the last run go first (the run has just ended and they are not sent yet)
+            if (!fromQueue && !_session.IsBusy && _session.HasQueuedMessages) ProcessQueue();
+            if (_session.IsBusy || !StartRequest(text, planMode, cmd, args, isMcp ? mcpCommand : null, pageShown))
+            {
+                // the agent is working: the message waits until its current step has finished (a command until the request has)
+                _session.Enqueue(text, planMode, isCommand: cmd != null || isMcp);
+                if (pageShown) Post(new JObject { ["type"] = "user_retract" }, false); // it shows up in the queue instead
+                PostQueue();
+            }
+        }
+
+        /// <summary>Starts a request; false if the agent is busy.</summary>
+        private bool StartRequest(string text, bool planMode, ChatCommand cmd, string args, System.Text.RegularExpressions.Match mcpCommand, bool pageShown)
+        {
+            Func<CancellationToken, Task<string>> expand = null;
+            if (mcpCommand != null)
             {
                 var name = mcpCommand.Groups[1].Value;
                 var mcpArgs = mcpCommand.Groups[3].Success ? mcpCommand.Groups[3].Value.Trim() : "";
                 expand = ct => _session.Mcp.ExpandPromptCommandAsync(name, mcpArgs, ct);
+                cmd = null;
+            }
+            // /skill name: the skill, pulled from the skill sources first if it is not here yet (in the background, the agent is busy)
+            if (cmd != null && cmd.Kind == "skillcmd")
+            {
+                var (skillName, rest) = SkillCommand.Split(args);
+                var cfg = _config;
+                expand = async ct =>
+                {
+                    var message = await SkillCommand.ResolveAsync(cfg, skillName, rest,
+                        n => Post(new JObject { ["type"] = "notice", ["text"] = n }), ct).ConfigureAwait(false);
+                    RefreshSkillCommands();
+                    return message;
+                };
                 cmd = null;
             }
             // a skill: its instructions are read in the background (the folder may be on a network share)
@@ -738,10 +823,65 @@ namespace PlsqlDevAgent.UI
             if (!_session.Send(llmText, planMode, checkpoint, expand))
             {
                 lock (_eventsLock) _events.Remove(_events.LastOrDefault(e => (string)e["type"] == "user" && (string)e["text"] == text));
-                Post(new JObject { ["type"] = "notice", ["text"] = L.T("The agent is still working. Stop it first or wait.") }, false);
-                return;
+                return false;
             }
-            Post(new JObject { ["type"] = "checkpoint", ["id"] = checkpoint }, false);
+            // the page shows the message itself when it sends it; a queued one is shown now, as the request it has become
+            Post(pageShown ? new JObject { ["type"] = "checkpoint", ["id"] = checkpoint } : userEvent, false);
+            return true;
+        }
+
+        /// <summary>/skill without a name (list) or with an address (install), in the background.</summary>
+        private void RunSkillListOrInstall(string address)
+        {
+            var cfg = _config;
+            if (address.Length > 0) Post(new JObject { ["type"] = "notice", ["text"] = L.T("Installing skills from {0}…", address) }, false);
+            Task.Run(() =>
+            {
+                try
+                {
+                    var markdown = address.Length == 0 ? SkillCommand.ListMarkdown(cfg) : SkillCommand.Install(address, cfg).Markdown();
+                    Post(new JObject { ["type"] = "info", ["markdown"] = markdown });
+                    if (address.Length > 0) RefreshSkillCommands();
+                }
+                catch (CommandException ex) { Post(new JObject { ["type"] = "error", ["text"] = ex.Message }); }
+                catch (Exception ex)
+                {
+                    Log.Error("/skill failed", ex);
+                    Post(new JObject { ["type"] = "error", ["text"] = ex.GetBaseException().Message });
+                }
+            });
+        }
+
+        /// <summary>The queue above the input box (any thread).</summary>
+        private void PostQueue() => Post(new JObject
+        {
+            ["type"] = "queue",
+            ["items"] = new JArray(_session.QueuedMessages().Select(q => new JObject { ["id"] = q.Id, ["text"] = q.Text, ["command"] = q.IsCommand })),
+        }, false);
+
+        /// <summary>
+        /// After a run (UI thread): messages that are still queued – sent while the model wrote its final answer, or
+        /// commands – become the next request(s), one after another. After Stop or an error they go back into the input
+        /// box instead: the user decides whether they still fit.
+        /// </summary>
+        private void ProcessQueue()
+        {
+            while (!_session.IsBusy && _session.HasQueuedMessages)
+            {
+                if (_session.LastOutcome != RunOutcome.Completed)
+                {
+                    var all = _session.TakeAllQueued();
+                    PostQueue();
+                    Post(new JObject { ["type"] = "prefill", ["text"] = string.Join("\n\n", all.Select(q => q.Text)) }, false);
+                    Post(new JObject { ["type"] = "notice", ["text"] = L.T("The request ended before the agent read your queued message(s): they are back in the input box.") }, false);
+                    return;
+                }
+                var next = _session.TakeQueued(commands: true);
+                PostQueue();
+                if (next.Count == 0) return;
+                Log.Info($"{next.Count} queued message(s) sent as the next request");
+                HandleSend(string.Join("\n\n", next.Select(q => q.Text.Trim())), next[next.Count - 1].PlanMode, pageShown: false, fromQueue: true);
+            }
         }
 
         private void HandleAction(string name)
@@ -1074,7 +1214,7 @@ namespace PlsqlDevAgent.UI
                     case "user": case "tool_start": case "tool_end": case "notice": case "error": case "info":
                     case "attachments": case "compacted": case "applied": case "approval": case "approval_done":
                     case "undo_done": case "restore_done": case "tasks": case "subtask_step": case "rewound":
-                    case "question": case "question_done":
+                    case "question": case "question_done": case "user_queued":
                         _events.Add(m.DeepClone());
                         break;
                     case "approval_cancel":
@@ -1157,6 +1297,7 @@ namespace PlsqlDevAgent.UI
             _chatCreated = DateTime.Now;
             _session.Journal = ChangeJournal.For(_chatId);
             UpdateContext(); // the choice for objects with local files starts empty again
+            PostQueue(); // the queue of the stopped request is gone
         }
 
         private void PostChats()
@@ -1223,6 +1364,7 @@ namespace PlsqlDevAgent.UI
             cfg.ChatRetentionDays = Math.Max(0, Math.Min(3650, cfg.ChatRetentionDays));
             cfg.BackupRetentionDays = Math.Max(0, Math.Min(3650, cfg.BackupRetentionDays));
             cfg.LogRetentionDays = Math.Max(0, Math.Min(3650, cfg.LogRetentionDays));
+            cfg.MemoryRetentionDays = Math.Max(0, Math.Min(3650, cfg.MemoryRetentionDays));
             bool historySwitchedOff = _config.SaveChatHistory && !cfg.SaveChatHistory;
             cfg.Save();
             _config = cfg;
@@ -1376,6 +1518,31 @@ namespace PlsqlDevAgent.UI
             PostRulesInfo(_config.CompanyRulesPath);
             PostSkills(null);
             PostTeamSettings();
+            PostMemories(null);
+        }
+
+        /// <summary>The saved memory entries for the settings page (any thread).</summary>
+        private void PostMemories(string info)
+        {
+            var cfg = _config;
+            Task.Run(() =>
+            {
+                var entries = new List<MemoryEntry>();
+                try { entries = MemoryStore.All(cfg); }
+                catch (Exception ex) { info = ex.Message; }
+                Post(new JObject
+                {
+                    ["type"] = "memories",
+                    ["items"] = new JArray(entries.OrderByDescending(e => e.Updated).Select(e => new JObject
+                    {
+                        ["id"] = e.Id, ["kind"] = MemoryStore.KindOf(e), ["text"] = e.Text, ["updated"] = e.Updated.ToString("yyyy-MM-dd"),
+                    })),
+                    ["chars"] = MemoryStore.TotalChars(entries),
+                    ["max"] = MemoryStore.MaxTotalChars,
+                    ["file"] = MemoryStore.FilePath,
+                    ["info"] = info,
+                }, false);
+            });
         }
 
         /// <summary>
@@ -1655,7 +1822,14 @@ namespace PlsqlDevAgent.UI
             {
                 SaveChat();
                 MainThread.Post(UpdateContext);
+                MainThread.Post(ProcessQueue); // messages sent meanwhile become the next request
             }
+        }
+
+        public void QueuedDelivered(IReadOnlyList<QueuedMessage> items)
+        {
+            Post(new JObject { ["type"] = "user_queued", ["text"] = string.Join("\n\n", items.Select(q => q.Text.Trim())) });
+            PostQueue();
         }
 
         public Task<ApprovalResult> RequestApproval(string callId, ApprovalRequest request, CancellationToken ct)
@@ -1718,6 +1892,22 @@ namespace PlsqlDevAgent.UI
         }
 
         private readonly ConcurrentDictionary<string, TaskCompletionSource<string>> _questions = new ConcurrentDictionary<string, TaskCompletionSource<string>>();
+
+        /// <summary>Answers the open question of the agent with <paramref name="text"/>; false if there is none.</summary>
+        private bool AnswerPendingQuestion(string text)
+        {
+            foreach (var id in _questions.Keys.ToList())
+            {
+                if (!_questions.TryRemove(id, out var question)) continue;
+                var answer = (text ?? "").Trim();
+                Record(new JObject { ["type"] = "question_done", ["id"] = id, ["text"] = answer });
+                Post(new JObject { ["type"] = "question_done", ["id"] = id, ["text"] = answer }, false);
+                Log.Info("Question of the agent answered from the input box");
+                question.TrySetResult(answer);
+                return true;
+            }
+            return false;
+        }
 
         public Task<string> AskUser(string callId, string question, string[] options, CancellationToken ct)
         {

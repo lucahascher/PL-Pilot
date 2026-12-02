@@ -59,7 +59,8 @@ It was written for locked-down company PCs: it installs **without administrator 
   step) with its real costs, and proves a rewrite: same rows, numbers before and after. Writes utPLSQL tests,
   runs them and reports failures and code coverage (without utPLSQL: a test block in a Test window).
 - **You stay in control.** Every change needs your approval; you can revert single edits or *rewind* the
-  whole task back to any message or step. Uncommitted DML is shown with Commit / Rollback buttons.
+  whole task back to any message or step. Uncommitted DML is shown with Commit / Rollback buttons. Messages you
+  type while the agent works are read after its current step, so you can steer it without stopping it.
 - **Safe around production.** Connections that look like production are read-only for the agent,
   destructive statements always ask, PL/SQL units are backed up before they are replaced.
 - **Handles real tasks.** Task list for multi-step work, Plan mode (investigate first, then execute),
@@ -67,6 +68,8 @@ It was written for locked-down company PCs: it installs **without administrator 
 - **Reaches your other systems.** Connect MCP servers over HTTP — e.g. the ticket system or version
   control — and the agent reads the ticket and the commit history before it goes into the packages. Tools
   that change something there ask first, like every other change.
+- **Remembers across chats.** Your workflow, facts about your environment and techniques that took effort to find
+  are kept in one tidy memory for all chats — it merges entries on the same topic instead of piling them up.
 - **Skills.** Your team's know-how for recurring tasks (release scripts, review checklists, test conventions) as
   skills in the common `SKILL.md` format: the agent loads one when a request matches it, or you start it with `/name`.
 - **One configuration for the team.** Export your settings and ship them as `settings.json` with the plug-in: every
@@ -135,6 +138,14 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
   skills (`/release-script ticket 4711` starts the skill with that text) and the
   prompts of your MCP servers as `/server:prompt arguments` (values in order — the last one takes the rest — or
   `name=value`; the server fills in the prompt, which becomes your message).
+- **`/skill`:** `/skill name text` starts a skill like `/name` — and if it is not there yet, PL/Pilot reads the skill
+  folders again and downloads the skills of the configured web addresses again first, so a skill just published by
+  the team can be used right away. `/skill <address>` installs skills from a web address (zip, `skills.json` index or
+  `SKILL.md`), a folder, a zip file or a `SKILL.md` into your personal skills folder (a skill of the same name there
+  is updated); `/skill` alone lists your skills.
+- **Decisions:** when the next step depends on a choice only you can make — which of two ways, which of several
+  matching objects, which rows to keep — the agent asks with `ask_user`: a card with answer buttons (your answer can
+  also be typed into the input box). The request goes on with your answer instead of ending with a question.
 - **Attach context:** `@EMP_API`, `@SCOTT.EMP`, `@scripts/deploy.sql` attach files and an object dossier of the
   mentioned database objects (as `explore_objects` builds it: source or structure plus neighbourhood);
   `@server:name` attaches a resource of an MCP server — by its name, its URI, or a value for a resource template
@@ -151,6 +162,21 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
   step, the total time and the tokens generated so far. Every tool call shows its duration, and each answer ends
   with the total time, model turns and tool calls. Before tool calls the agent writes one sentence saying what it
   does next.
+- **Steer it while it works:** you can keep typing while the agent works. Enter puts the message into a queue above
+  the input; the agent reads it after its current step (when the running tool calls have finished) and goes on with
+  it, so you can add information, correct it or make it stop doing something without stopping the request. The
+  message then appears in the chat at the point where the agent read it. Sent while the agent writes its final
+  answer, it becomes the next request. Click a waiting message (or press ↑ in the empty input box) to edit it, ×
+  removes it; Esc stops the agent and puts the waiting messages back into the input box. A slash command waits until
+  the request has finished and then runs as a request of its own.
+- **Memory across chats:** the agent remembers what makes your daily work faster — how you work, facts about your
+  environment (which schema holds what, how you deploy and test) and techniques it worked out with effort — in one
+  memory for all chats and projects on this PC. It saves entries with `save_memory`, usually at the end of a task,
+  and keeps the memory tidy: one topic per entry, a new entry on a known topic replaces the old one (saving a similar
+  entry makes it merge them), outdated entries are removed, and a full memory (8,000 characters) takes nothing new
+  until it has been consolidated. Say "remember …" or "forget …" to control it yourself. The entries go into the
+  system prompt as notes, not instructions; helper agents see them too. *Settings → Memory* lists and deletes them
+  and switches the memory off.
 - **Agent / Plan mode:** in *Plan* mode the agent only investigates and proposes a plan; *Execute plan*
   then carries it out.
 - **Working method:** the fixed rules (also with your own base prompt) make the agent work toward a defined result in
@@ -174,7 +200,7 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
 
 | Area | Tools |
 |---|---|
-| Planning | `update_tasks`, `run_subtask`, `ask_user` (a question with answer buttons), `load_skill` (only when there are skills) |
+| Planning | `update_tasks`, `run_subtask`, `ask_user` (a question with answer buttons), `load_skill` (only when there are skills), `save_memory` (save, merge or remove memory entries; only when the memory is on) |
 | IDE | `get_ide_context`, `get_editor_text`, `get_selected_text`, `edit_editor`, `set_editor_text`, `open_new_window`, `open_object`, `get_result_grid` |
 | Database (read) | `run_query`, `list_objects`, `explore_objects`², `describe_object`, `get_object_source`, `search_source`, `get_compile_errors`, `explain_plan`, `measure_sql`¹, `find_dependencies`, `resolve_error_stack`, `list_backups` |
 | Database (change, with approval) | `compile_plsql`³, `edit_object_source`³, `execute_sql`, `recompile_invalid`, `run_unit_tests`, `restore_backup` |
@@ -262,7 +288,11 @@ database account. See [SECURITY.md](SECURITY.md) for the full model and how to r
   - saved content **without tool results** (default: no query results, file or object contents) or full;
   - **retention** for saved chats (default 30 days), source backups (90) and the log (30);
   - **Delete saved chats now**.
-- Locations: settings in `%APPDATA%\PlsqlDevAgent\config.json`; chats, backups and the log in
+- *Settings → Memory*: what the agent remembers across chats (`memories.json`, at most 8,000 characters) is sent
+  with every request. It can be switched off, every entry is listed and can be deleted, *Delete All Memories*
+  removes everything, and *Keep Entries* deletes entries not updated for a number of days. Entries that look like
+  passwords or connect strings are refused.
+- Locations: settings in `%APPDATA%\PlsqlDevAgent\config.json`; chats, memories, backups and the log in
   `%LOCALAPPDATA%\PlsqlDevAgent`. Undo information only lives in memory.
 
 ## Configuration
@@ -419,7 +449,10 @@ syntax-check the chat page.
   `PLSQLDEVAGENT_AUTOTEST_PROMPT`: `SQL-ONLY`, `REWIND-ONLY`, `TXN-ONLY`, `TXN-CLOSE`, `SEC-ONLY`, `ANALYSIS-ONLY`, `LLM-TOOLS` (the configured model with the analysis tools),
   `ENC-ONLY`, `HTTPS-ONLY`, `WINDOW-ONLY` (the request's editor window, large units), `FREEZE-MEASURE` (IDE
   responsiveness while the agent works; `PLSQLDEVAGENT_AUTOTEST_SHARED=1` with the main session), `BIGUNIT-LLM`
-  (the configured model with a 4,000-line package), `PARALLEL-ONLY` (setting *No parallel execution*).
+  (the configured model with a 4,000-line package), `PARALLEL-ONLY` (setting *No parallel execution*), `QUEUE-LLM`
+  (the configured model with messages typed while it works: read after a step, the next request, Stop), `MEMORY-LLM`
+  (the configured model remembers, merges, uses and forgets; needs `PLSQLDEVAGENT_DATA` set to an empty test folder),
+  `ASK-LLM` (requests that need a decision: does the configured model ask with `ask_user`?).
 - A local test database: `docker run -d -p 1521:1521 -e ORACLE_PASSWORD=<pwd> -e APP_USER=scott -e APP_USER_PASSWORD=tiger gvenzl/oracle-free:23-slim-faststart`
   (PL/SQL Developer needs an Oracle client; the Instant Client is enough).
 

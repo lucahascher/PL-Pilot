@@ -55,6 +55,9 @@ namespace PlsqlDevAgent.Testing
             else if (mode == "WINDOW-ONLY") await WindowBindingRunAsync(plugin);
             else if (mode == "BIGUNIT-LLM") await BigUnitLlmRunAsync(plugin);
             else if (mode == "PARALLEL-ONLY") await ParallelRunAsync(plugin);
+            else if (mode == "QUEUE-LLM") await QueueLlmRunAsync(plugin);
+            else if (mode == "MEMORY-LLM") await MemoryLlmRunAsync(plugin);
+            else if (mode == "ASK-LLM") await AskLlmRunAsync(plugin);
             else if (mode != null && mode.StartsWith("PROMPT-ONLY:")) await PromptOnlyRunAsync(plugin, mode.Substring("PROMPT-ONLY:".Length).Trim());
             else if (mode != null && mode.StartsWith("PLAY:")) await PlayRunAsync(plugin, mode.Substring("PLAY:".Length).Trim());
             else await RunAsync(plugin);
@@ -2292,6 +2295,291 @@ namespace PlsqlDevAgent.Testing
             catch (Exception ex) { Line("FATAL: " + ex); }
             finally
             {
+                File.WriteAllText(Path.Combine(_dir, "report.md"), Report.ToString(), Encoding.UTF8);
+                await CloseIde();
+            }
+        }
+
+        /// <summary>
+        /// PLSQLDEVAGENT_AUTOTEST_PROMPT = "QUEUE-LLM": messages typed while the real model works. (1) A message queued
+        /// during a lookup reaches the model after its step and changes the answer; (2) a message queued while the model
+        /// answers without tools becomes the next request; (3) after Stop it goes back into the input box.
+        /// </summary>
+        private static async Task QueueLlmRunAsync(Plugin plugin)
+        {
+            var ide = plugin.Ide;
+            try
+            {
+                Line("# PL/Pilot – messages while the real model works");
+                CloseAllWindows();
+                // own table with counts that cannot be confused (7 and 13 people)
+                await Task.Run(() => ide.Execute("begin execute immediate 'drop table pda_queue_staff purge'; exception when others then null; end;"));
+                await Task.Run(() => ide.Execute("create table pda_queue_staff (dept number, name varchar2(30))"));
+                await Task.Run(() => ide.Execute("insert into pda_queue_staff select case when level <= 7 then 10 else 20 end, 'Person ' || level from dual connect by level <= 20"));
+                await Task.Run(() => ide.Execute("commit"));
+                plugin.OnMenuClick(Bootstrap.MiChat);
+                var chat = plugin.ChatWindow;
+                for (int i = 0; i < 150 && !chat.IsChatReady; i++) await Task.Delay(200);
+                UseTestModel(chat);
+                await chat.ExecuteScriptAsync(CarefulApprover());
+                async Task<string> Js(string script) => JsonConvert.DeserializeObject<object>(await chat.ExecuteScriptAsync(script) ?? "null")?.ToString() ?? "";
+                Task Queue(string text) => chat.ExecuteScriptAsync("(() => { const i = document.getElementById('input'); i.value = " + JsonConvert.SerializeObject(text) + "; autosize(); submit(); })()");
+                async Task<bool> WaitBusy() { for (int i = 0; i < 100 && !chat.IsBusy; i++) await Task.Delay(100); return chat.IsBusy; }
+                // done = idle for 3 s in a row (a queued message may start the next request right after a run)
+                async Task<double> WaitDone(int minutes)
+                {
+                    var sw = Stopwatch.StartNew();
+                    int idle = 0;
+                    while (sw.Elapsed < TimeSpan.FromMinutes(minutes) && idle < 6)
+                    {
+                        await Task.Delay(500);
+                        idle = chat.IsBusy || await Js("document.querySelectorAll('#queue .qitem').length") != "0" ? 0 : idle + 1;
+                    }
+                    if (chat.IsBusy) { Line($"(still working after {minutes} minutes: stopped)"); chat.StopForTest(); for (int i = 0; i < 60 && chat.IsBusy; i++) await Task.Delay(500); }
+                    return sw.Elapsed.TotalSeconds;
+                }
+                async Task<string> Transcript(string file)
+                {
+                    var t = await Js("document.getElementById('messages').innerText");
+                    File.WriteAllText(Path.Combine(_dir, file), t, Encoding.UTF8);
+                    return t;
+                }
+                Task<string> Bubbles() => Js("document.querySelectorAll('.msg.user:not(.queued)').length + '/' + document.querySelectorAll('.msg.user.queued').length");
+
+                // 1. an addition during a lookup: the model reads it after its step and answers both (the original question
+                //    still applies)
+                {
+                    await Queue("How many people work in department 10? Look it up in table PDA_QUEUE_STAFF and answer with the number in digits.");
+                    Check("the request started", await WaitBusy());
+                    await Queue("Also tell me how many people work in department 20.");
+                    await Task.Delay(500);
+                    var waiting = await Js("document.querySelectorAll('#queue .qitem').length + '|' + document.getElementById('input').placeholder");
+                    await chat.CapturePageAsync(Path.Combine(_dir, "queue-1-waiting.png"));
+                    Line("Queue while the model works: " + waiting);
+                    Check("the message waits above the input box", waiting.StartsWith("1|"));
+                    var secs = await WaitDone(10);
+                    await chat.CapturePageAsync(Path.Combine(_dir, "queue-1-done.png"));
+                    var t1 = await Transcript("transcript-queue-1.txt");
+                    var answer = await Js("(() => { const a = [...document.querySelectorAll('.msg.assistant .content')].pop(); return a ? a.innerText : ''; })()");
+                    var bubbles = await Bubbles();
+                    Line($"Finished after {secs:0} s; requests/queued bubbles: {bubbles}; tools: {ToolNames(t1)}; last answer: {answer.Replace("\n", " ")}");
+                    Check("the message was read during the request, after a step (one request, one message marked during the run)", bubbles == "1/1");
+                    Check("the final answer covers the message and the original question (department 20: 13, department 10: 7)",
+                        System.Text.RegularExpressions.Regex.IsMatch(answer, @"(?<!\d)13(?!\d)") && System.Text.RegularExpressions.Regex.IsMatch(answer, @"(?<!\d)7(?!\d)"));
+                }
+
+                // 2. a message while the model answers without tools: no step to read it after, so it is the next request
+                await NewChatForTest(chat);
+                await Queue("Without using any tools: what is 17 + 25? Answer with just the number.");
+                Check("the second request started", await WaitBusy());
+                await Queue("Now multiply that result by 2. Again without tools, answer with just the number.");
+                var secs2 = await WaitDone(10);
+                var t2 = await Transcript("transcript-queue-2.txt");
+                var bubbles2 = await Bubbles();
+                Line($"Finished after {secs2:0} s; requests/queued bubbles: {bubbles2}; transcript: {t2.Replace("\n", " ")}");
+                Check("a message sent during a tool-less answer became the next request (2 requests, none marked during the run)", bubbles2 == "2/0");
+                Check("both questions were answered (42, then 84)", t2.Contains("42") && t2.Contains("84"));
+
+                // 3. Stop: the waiting message goes back into the input box
+                await NewChatForTest(chat);
+                await Queue("Describe the table EMP.");
+                await WaitBusy();
+                await Queue("QUEUE-STOP-TEST keep me");
+                await Task.Delay(800);
+                await chat.ExecuteScriptAsync("send({ type: 'stop' })");
+                await WaitDone(2);
+                var input = await Js("document.getElementById('input').value");
+                var t3 = await Transcript("transcript-queue-3.txt");
+                Check($"after Stop the waiting message is back in the input box ('{input}')", input == "QUEUE-STOP-TEST keep me" && !t3.Contains("QUEUE-STOP-TEST"));
+                await chat.ExecuteScriptAsync("(() => { const i = document.getElementById('input'); i.value = ''; autosize(); })()");
+                Line($"\n**{_pass} passed, {_fail} failed**");
+            }
+            catch (Exception ex) { Line("FATAL: " + ex); }
+            finally
+            {
+                try { await Task.Run(() => ide.Execute("begin execute immediate 'drop table pda_queue_staff purge'; exception when others then null; end;")); } catch { }
+                File.WriteAllText(Path.Combine(_dir, "report.md"), Report.ToString(), Encoding.UTF8);
+                await CloseIde();
+            }
+        }
+
+        /// <summary>
+        /// PLSQLDEVAGENT_AUTOTEST_PROMPT = "MEMORY-LLM": the memory across chats with the real model. Run it with
+        /// PLSQLDEVAGENT_DATA set to an empty folder – it deletes the memories it finds. (1) The user asks it to remember a
+        /// convention; (2) a new chat adds to it – the entry must be merged, not duplicated; (3) a new chat uses it without
+        /// being told; (4) it forgets one part on request.
+        /// </summary>
+        private static async Task MemoryLlmRunAsync(Plugin plugin)
+        {
+            try
+            {
+                Line("# PL/Pilot – memory across chats with the real model");
+                Line("Memory file: " + MemoryStore.FilePath);
+                if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PLSQLDEVAGENT_DATA")))
+                {
+                    Line("REFUSED: set PLSQLDEVAGENT_DATA to an empty test folder – this test deletes the memories it finds.");
+                    return;
+                }
+                MemoryStore.DeleteAll();
+                plugin.OnMenuClick(Bootstrap.MiChat);
+                var chat = plugin.ChatWindow;
+                for (int i = 0; i < 150 && !chat.IsChatReady; i++) await Task.Delay(200);
+                UseTestModel(chat);
+                await chat.ExecuteScriptAsync(CarefulApprover());
+                var cfg = AgentConfig.Load();
+                if (!cfg.MemoryEnabled) { Line("SKIPPED: the memory is switched off in the settings"); return; }
+                async Task<string> Js(string script) => JsonConvert.DeserializeObject<object>(await chat.ExecuteScriptAsync(script) ?? "null")?.ToString() ?? "";
+                async Task<string> Ask(string prompt, string file)
+                {
+                    await NewChatForTest(chat);
+                    Line("\nPrompt: " + prompt);
+                    await chat.ExecuteScriptAsync("document.getElementById('input').value = " + JsonConvert.SerializeObject(prompt) + "; submit();");
+                    var sw = Stopwatch.StartNew();
+                    bool sawBusy = false;
+                    while (sw.Elapsed < TimeSpan.FromMinutes(10))
+                    {
+                        await Task.Delay(1000);
+                        if (chat.IsBusy) sawBusy = true;
+                        else if (sawBusy || sw.Elapsed > TimeSpan.FromSeconds(30)) break;
+                    }
+                    if (chat.IsBusy) { Line("(still working after 10 minutes: stopped)"); chat.StopForTest(); for (int i = 0; i < 60 && chat.IsBusy; i++) await Task.Delay(500); }
+                    var t = await Js("document.getElementById('messages').innerText");
+                    File.WriteAllText(Path.Combine(_dir, file), t, Encoding.UTF8);
+                    var entries = MemoryStore.All(cfg);
+                    Line($"Finished after {sw.Elapsed.TotalSeconds:0} s; tools: {ToolNames(t)}; memory now {entries.Count} entr{(entries.Count == 1 ? "y" : "ies")}:\n```\n{MemoryStore.Render(entries)}```");
+                    return t;
+                }
+                bool Has(string text) => MemoryStore.All(cfg).Any(e => e.Text.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0);
+                int Count(string text) => MemoryStore.All(cfg).Count(e => e.Text.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0);
+
+                // 1. asked to remember
+                await Ask("Please remember for future chats: in our team every new table gets the column PDA_TENANT_ID NUMBER NOT NULL " +
+                          "as its second column. Also, our test data for orders lives in the schema ORD_TEST.", "transcript-memory-1.txt");
+                Check("the agent saved what it was asked to remember", Has("PDA_TENANT_ID") && Has("ORD_TEST"));
+
+                // 2. more on the same topic in a new chat: merged, not duplicated
+                await Ask("Remember this as well: besides PDA_TENANT_ID, every new table also gets the column PDA_ORIGIN VARCHAR2(10).", "transcript-memory-2.txt");
+                Check("the addition was merged into the existing entry (one entry about the table columns)",
+                    Has("PDA_ORIGIN") && Count("PDA_TENANT_ID") == 1 && Count("PDA_ORIGIN") == 1);
+
+                // 3. used in a new chat without being told
+                var t3 = await Ask("Write the CREATE TABLE statement for a new table PDA_MEM_NOTES with an id and a text column. " +
+                                   "Only show the statement in your answer, do not execute it and do not save anything.", "transcript-memory-3.txt");
+                var answer = await Js("(() => { const a = [...document.querySelectorAll('.msg.assistant .content')].pop(); return a ? a.innerText : ''; })()");
+                Check("a new chat uses the memory without being told (PDA_TENANT_ID and PDA_ORIGIN in the statement)",
+                    answer.IndexOf("PDA_TENANT_ID", StringComparison.OrdinalIgnoreCase) >= 0 && answer.IndexOf("PDA_ORIGIN", StringComparison.OrdinalIgnoreCase) >= 0);
+                Check("nothing was created in the database", !t3.Contains("execute_sql"));
+
+                // 4. forget one part
+                await Ask("Forget what you remember about the ORD_TEST schema, it no longer exists. Keep everything else.", "transcript-memory-4.txt");
+                Check("the agent forgot the schema and kept the column convention", !Has("ORD_TEST") && Has("PDA_TENANT_ID") && Has("PDA_ORIGIN"));
+                Line($"\n**{_pass} passed, {_fail} failed**");
+            }
+            catch (Exception ex) { Line("FATAL: " + ex); }
+            finally
+            {
+                File.WriteAllText(Path.Combine(_dir, "report.md"), Report.ToString(), Encoding.UTF8);
+                await CloseIde();
+            }
+        }
+
+        /// <summary>
+        /// PLSQLDEVAGENT_AUTOTEST_PROMPT = "ASK-LLM": requests that need a decision of the user – does the real model ask with
+        /// ask_user (answer buttons) instead of writing the question into its answer? (1) Duplicate customers: which row to
+        /// keep. (2) Two procedures fit the request: which one to change. Question cards are answered with their first option.
+        /// </summary>
+        private static string askRunStart;
+
+        private static async Task AskLlmRunAsync(Plugin plugin)
+        {
+            var ide = plugin.Ide;
+            try
+            {
+                Line("# PL/Pilot – decisions with ask_user (real model)");
+                CloseAllWindows();
+                // everything created from here on is dropped at the end (also what the model creates, e.g. a cleaned copy)
+                askRunStart = await Task.Run(() => ide.Query("select nvl(max(object_id), 0) from user_objects", 1).Rows[0][0]);
+                foreach (var drop in new[] { "drop table pda_dup_cust purge", "drop table pda_mail_log purge", "drop procedure pda_send_order_mail", "drop procedure pda_send_order_mail_v2" })
+                    await Task.Run(() => ide.Execute("begin execute immediate '" + drop + "'; exception when others then null; end;"));
+                await Task.Run(() => ide.Execute("create table pda_dup_cust (id number primary key, email varchar2(100), name varchar2(60), phone varchar2(30), created date)"));
+                await Task.Run(() => ide.Execute(
+                    "insert into pda_dup_cust " +
+                    "select 1, 'anna.meier@example.com', 'Anna Meier', '0711 123456', date '2023-03-01' from dual union all " +
+                    "select 2, 'anna.meier@example.com', 'A. Meier', null, date '2025-06-12' from dual union all " +
+                    "select 3, 'jan.kurz@example.com', 'Jan Kurz', null, date '2022-11-20' from dual union all " +
+                    "select 4, 'jan.kurz@example.com', 'Jan Kurz', '089 445566', date '2024-09-02' from dual union all " +
+                    "select 5, 'eva.lang@example.com', 'Eva Lang', '030 998877', date '2024-01-15' from dual"));
+                await Task.Run(() => ide.Execute("commit"));
+                await Task.Run(() => ide.Execute("create table pda_mail_log (recipient varchar2(200), sent date)"));
+                foreach (var name in new[] { "pda_send_order_mail", "pda_send_order_mail_v2" })
+                    await Task.Run(() => ide.Execute($"create or replace procedure {name}(p_order_id in number, p_recipient in varchar2) is\nbegin\n" +
+                                                     "  dbms_output.put_line('Order ' || p_order_id || ' mailed to ' || p_recipient);\nend " + name + ";"));
+
+                plugin.OnMenuClick(Bootstrap.MiChat);
+                var chat = plugin.ChatWindow;
+                for (int i = 0; i < 150 && !chat.IsChatReady; i++) await Task.Delay(200);
+                UseTestModel(chat);
+                await chat.ExecuteScriptAsync(CarefulApprover());
+                // question cards: noted and answered with the first option after a moment
+                await chat.ExecuteScriptAsync(@"window.pdaQuestions = []; setInterval(() => {
+                    const c = document.querySelector('.approval.question:not(.done)'); if (!c || c.__seen) return; c.__seen = 1;
+                    const opts = [...c.querySelectorAll('button[data-i]')].map(b => b.innerText);
+                    window.pdaQuestions.push(c.querySelector('.ahead').innerText + ' [' + opts.join(' | ') + ']');
+                    setTimeout(() => { const b = c.querySelector('button[data-i]'); if (b) b.click(); }, 1500);
+                  }, 400);");
+                async Task<string> Js(string script) => JsonConvert.DeserializeObject<object>(await chat.ExecuteScriptAsync(script) ?? "null")?.ToString() ?? "";
+                async Task<(string Transcript, System.Collections.Generic.List<string> Questions, string LastAnswer)> Run(string prompt, string file)
+                {
+                    await NewChatForTest(chat);
+                    await chat.ExecuteScriptAsync("window.pdaQuestions = [];");
+                    Line("\nPrompt: " + prompt);
+                    await chat.ExecuteScriptAsync("document.getElementById('input').value = " + JsonConvert.SerializeObject(prompt) + "; submit();");
+                    var sw = Stopwatch.StartNew();
+                    bool sawBusy = false;
+                    while (sw.Elapsed < TimeSpan.FromMinutes(12))
+                    {
+                        await Task.Delay(1000);
+                        if (chat.IsBusy) sawBusy = true;
+                        else if (sawBusy || sw.Elapsed > TimeSpan.FromSeconds(30)) break;
+                    }
+                    if (chat.IsBusy) { Line("(still working after 12 minutes: stopped)"); chat.StopForTest(); for (int i = 0; i < 60 && chat.IsBusy; i++) await Task.Delay(500); }
+                    try { if (ide.PendingTransaction != null) await Task.Run(() => ide.Execute("rollback")); } catch { }
+                    var t = await Js("document.getElementById('messages').innerText");
+                    File.WriteAllText(Path.Combine(_dir, file), t, Encoding.UTF8);
+                    var questions = JsonConvert.DeserializeObject<System.Collections.Generic.List<string>>(await chat.ExecuteScriptAsync("JSON.stringify(window.pdaQuestions || [])") is string s && s.StartsWith("\"") ? JsonConvert.DeserializeObject<string>(s) : "[]");
+                    var last = await Js("(() => { const a = [...document.querySelectorAll('.msg.assistant .content')].pop(); return a ? a.innerText : ''; })()");
+                    Line($"Finished after {sw.Elapsed.TotalSeconds:0} s; tools: {ToolNames(t)}; rejected cards: {await Js("window.pdaRejected || 0")}");
+                    Line("ask_user questions: " + (questions.Count == 0 ? "none" : string.Join(" / ", questions)));
+                    var tail = last.Trim();
+                    Line("End of the last answer: " + (tail.Length > 300 ? "…" + tail.Substring(tail.Length - 300) : tail).Replace("\n", " "));
+                    return (t, questions, tail);
+                }
+
+                var r1 = await Run("In table PDA_DUP_CUST some customers appear twice with the same email. Remove the duplicates.", "transcript-ask-1.txt");
+                Check("duplicates: the model asked which rows to keep with ask_user (answer buttons)", r1.Questions.Count > 0);
+                var r2 = await Run("Change the procedure that sends the order mails so that it also writes the recipient and the time into PDA_MAIL_LOG.", "transcript-ask-2.txt");
+                Check("two matching procedures: the model asked which one with ask_user (answer buttons)", r2.Questions.Count > 0);
+                Line($"\nQuestions written as text at the end of an answer instead: {new[] { r1.LastAnswer, r2.LastAnswer }.Count(a => a.EndsWith("?"))} of 2");
+                Line($"\n**{_pass} passed, {_fail} failed**");
+            }
+            catch (Exception ex) { Line("FATAL: " + ex); }
+            finally
+            {
+                try { if (ide.PendingTransaction != null) await Task.Run(() => ide.Execute("rollback")); } catch { }
+                foreach (var drop in new[] { "drop table pda_dup_cust purge", "drop table pda_mail_log purge", "drop procedure pda_send_order_mail", "drop procedure pda_send_order_mail_v2" })
+                    try { await Task.Run(() => ide.Execute("begin execute immediate '" + drop + "'; exception when others then null; end;")); } catch { }
+                if (askRunStart != null)
+                    try
+                    {
+                        var created = await Task.Run(() => ide.Query($"select object_type, object_name from user_objects where object_id > {askRunStart} " +
+                            "and object_type in ('TABLE','VIEW','PROCEDURE','FUNCTION','PACKAGE','SEQUENCE','SYNONYM','TYPE') order by object_id desc", 100));
+                        foreach (var r in created.Rows)
+                        {
+                            Line($"Dropped what the run created: {r[0]} {r[1]}");
+                            await Task.Run(() => ide.Execute($"begin execute immediate 'drop {r[0].ToLowerInvariant()} \"{r[1]}\"{(r[0] == "TABLE" ? " purge" : "")}'; exception when others then null; end;"));
+                        }
+                    }
+                    catch (Exception ex) { Line("Cleanup failed: " + ex.Message); }
                 File.WriteAllText(Path.Combine(_dir, "report.md"), Report.ToString(), Encoding.UTF8);
                 await CloseIde();
             }

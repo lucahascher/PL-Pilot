@@ -197,7 +197,7 @@ namespace PlsqlDevAgent.Harness
                     if (!string.IsNullOrEmpty(only))
                         await (Task)GetType().GetMethod(only, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(this, null);
                     else if (PlsqlDevAgent.Util.L.German) await GermanChecks();
-                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); }
+                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); }
                 }
 
                 var transcript = await chat.ExecuteScriptAsync("document.getElementById('messages').innerText");
@@ -1175,6 +1175,412 @@ namespace PlsqlDevAgent.Harness
             Check("final answer + completed task list in one response ends the request (no repeated answer)",
                 (string)lastMessage["role"] == "tool" && ((string)lastMessage["content"] ?? "").Contains("the user watches your task list") &&
                 System.Text.RegularExpressions.Regex.Matches(await Js("document.getElementById('messages').innerText"), "TASKNOTE-UNIQUE").Count == 1);
+        }
+
+        /// <summary>
+        /// Messages typed while the agent works: they wait above the input box, the model reads them after its current
+        /// step; sent during the final answer they become the next request; after Stop they go back into the input box.
+        /// </summary>
+        private async Task QueueChecks()
+        {
+            const string Header = "[Message from the user, sent while you were working";
+            Func<string, bool> sentToModel = text => { lock (MockLlmServer.MainRequests) return MockLlmServer.MainRequests.Any(r => r.ToString().Contains(text)); };
+            Func<Task<int>> queued = async () => int.Parse(await Js("document.querySelectorAll('#queue .qitem').length"));
+            Func<Task> waitBusy = async () => { for (int i = 0; i < 50 && await Js("String(busy)") != "true"; i++) await Task.Delay(50); };
+            Func<string, Task> queue = text => Js("(() => { const i = document.getElementById('input'); i.value = " + JsonConvert.SerializeObject(text) + "; autosize(); submit(); })()");
+
+            // order: a command at the front runs alone after the request, plain messages after it go together
+            using (var s = new AgentSession(_ide, null, new AgentConfig()))
+            {
+                s.Enqueue("/review", false, true); s.Enqueue("a", false, false); s.Enqueue("b", true, false); s.Enqueue("/explain", false, true); s.Enqueue("c", false, false);
+                Func<System.Collections.Generic.List<QueuedMessage>, string> names = l => string.Join(",", l.Select(q => q.Text));
+                var order = new[] { names(s.TakeQueued(false)), names(s.TakeQueued(true)), names(s.TakeQueued(false)), names(s.TakeQueued(false)), names(s.TakeQueued(true)), names(s.TakeQueued(true)) };
+                Check("queue order: a command never joins a running request and runs alone, plain messages go together: " + string.Join(" | ", order),
+                    string.Join(" | ", order) == " | /review | a,b |  | /explain | c" && !s.HasQueuedMessages);
+            }
+
+            // 1. typed during a step: shown above the input, handed to the model after the tool results, shown in the chat
+            await NewChat();
+            await Submit("QUEUETEST SLOWQUEUE");
+            await waitBusy();
+            Check("while the agent works, the input box says that a message is read after the current step",
+                (await Js("document.getElementById('input').placeholder")).Contains("after its current step"));
+            await Js("(() => { const i = document.getElementById('input'); i.value = 'x'; autosize(); })()");
+            Check("while the agent works, a queue button appears next to Stop",
+                await Js("document.getElementById('btnQueue').classList.contains('show') && document.getElementById('btnSend').classList.contains('stop') ? 'y' : 'n'") == "y");
+            await queue("Please also check DEPT");
+            await Task.Delay(400);
+            await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "queue-waiting.png"));
+            Check("the message waits above the input box, not yet in the chat",
+                await queued() == 1 && (await Js("document.getElementById('queue').innerText")).Contains("Please also check DEPT")
+                && await Js("document.querySelectorAll('.msg.user.queued').length") == "0" && !sentToModel("Please also check DEPT"));
+            await WaitIdle();
+            await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "queue-delivered.png"));
+            var withQueued = MockLlmServer.MainRequests.LastOrDefault(r => r.ToString().Contains(Header));
+            var tail = withQueued?.Skip(withQueued.Count - 2).Cast<Newtonsoft.Json.Linq.JObject>().ToList();
+            Check("the model gets the message after the tool result of its step, as a user message",
+                tail != null && (string)tail[0]["role"] == "tool" && (string)tail[1]["role"] == "user"
+                && ((string)tail[1]["content"]).StartsWith(Header) && ((string)tail[1]["content"]).Contains("Please also check DEPT"));
+            Check("the chat shows the message after the step, marked as sent during the run, and the agent's reaction",
+                await Js("(() => { const q = document.querySelector('.msg.user.queued'); const t = [...document.querySelectorAll('details.tool')].pop(); " +
+                         "return q && t && (t.compareDocumentPosition(q) & Node.DOCUMENT_POSITION_FOLLOWING) && q.innerText.includes('Please also check DEPT') ? 'y' : 'n'; })()") == "y"
+                && (await Js("document.getElementById('messages').innerText")).Contains("I checked DEPT as well.") && await queued() == 0);
+            Check("the queued message is not a request of its own (one rewind point)",
+                await Js("document.querySelectorAll('.msg.user:not(.queued)').length + '/' + document.querySelectorAll('.msg.user[data-checkpoint]').length") == "1/1");
+            await Js("[...document.querySelectorAll('.endbar button')].find(b => /Retry/.test(b.innerText)).click()");
+            await WaitIdle();
+            var retried = MockLlmServer.MainRequests.Last();
+            Check("Retry repeats the request without the queued message",
+                !retried.ToString().Contains(Header) && retried.ToString().Contains("QUEUETEST")
+                && await Js("document.querySelectorAll('.msg.user.queued').length") == "0" && (await Js("document.getElementById('messages').innerText")).Contains("Checked EMP."));
+
+            // 2. typed while the model writes its final answer: the next request, with its own rewind point
+            await NewChat();
+            await Submit("QUEUEFINAL SLOWQUEUE");
+            await waitBusy();
+            await queue("QUEUEFOLLOW what about DEPT?");
+            for (int i = 0; i < 150 && !(await Js("document.getElementById('messages').innerText")).Contains("Follow-up answered."); i++) await Task.Delay(100);
+            await WaitIdle();
+            var lastUser = MockLlmServer.MainRequests.Last().Last(m => (string)m["role"] == "user");
+            Check("a message sent during the final answer becomes the next request (with the IDE context, no queue note)",
+                (await Js("document.getElementById('messages').innerText")).Contains("Follow-up answered.")
+                && ((string)lastUser["content"]).Contains("QUEUEFOLLOW what about DEPT?") && ((string)lastUser["content"]).Contains("<ide_context>")
+                && !((string)lastUser["content"]).Contains(Header));
+            Check("the follow-up is shown as a request of its own with a rewind point",
+                await Js("document.querySelectorAll('.msg.user:not(.queued)').length + '/' + document.querySelectorAll('.msg.user[data-checkpoint]').length + '/' + document.querySelectorAll('.msg.user.queued').length") == "2/2/0"
+                && await queued() == 0);
+
+            // 3. removed with ×, taken back with ↑: nothing reaches the model
+            await NewChat();
+            await Submit("QUEUETEST SLOWQUEUE");
+            await waitBusy();
+            await queue("QUEUED-ONE");
+            await queue("QUEUED-TWO");
+            await Task.Delay(300);
+            int both = await queued();
+            await Js("document.querySelector('#queue .qitem button').click()");
+            await Task.Delay(300);
+            var left = await Js("document.getElementById('queue').innerText");
+            await Js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))");
+            await Task.Delay(400);
+            var input = await Js("document.getElementById('input').value");
+            Check($"× removes a queued message, ↑ takes the last one back into the input box ({both}, '{left.Replace("\n", " ")}', '{input}')",
+                both == 2 && !left.Contains("QUEUED-ONE") && left.Contains("QUEUED-TWO") && input == "QUEUED-TWO" && await queued() == 0);
+            await Js("(() => { const i = document.getElementById('input'); i.value = ''; autosize(); })()");
+            await WaitIdle();
+            Check("removed and edited messages never reach the model", !sentToModel("QUEUED-ONE") && !sentToModel("QUEUED-TWO")
+                && await Js("document.querySelectorAll('.msg.user.queued').length") == "0");
+
+            // 4. Stop: the queued message goes back into the input box instead of being sent
+            await NewChat();
+            await Submit("QUEUESTOP SLOWQUEUE");
+            await waitBusy();
+            await queue("QUEUE-AFTER-STOP keep me");
+            await Task.Delay(300);
+            await Js("send({ type: 'stop' })");
+            await WaitIdle();
+            Check("after Stop the queued message is back in the input box, not sent",
+                await Js("document.getElementById('input').value") == "QUEUE-AFTER-STOP keep me" && !sentToModel("QUEUE-AFTER-STOP")
+                && await queued() == 0 && (await Js("document.getElementById('messages').innerText")).Contains("back in the input box"));
+            await Js("(() => { const i = document.getElementById('input'); i.value = ''; autosize(); })()");
+            // the mock server still answers the stopped request after its SLOWQUEUE delay and would overwrite its record of
+            // the last request (LastMessagesJson) while the next group already checks its own
+            await Task.Delay(3500);
+        }
+
+        /// <summary>
+        /// Memory across chats: the agent saves, merges and removes entries; they are in the system prompt of every chat;
+        /// size, secret and retention limits; the switch; the settings list with delete and delete all.
+        /// </summary>
+        private async Task MemoryChecks()
+        {
+            MemoryStore.DeleteAll();
+            var cfg = AgentConfig.Load();
+            var tool = PlsqlDevAgent.Agent.Tools.ToolRegistry.All().First(t => t.Name == "save_memory");
+            var ctx = new PlsqlDevAgent.Agent.Tools.ToolContext { Config = cfg };
+            Func<object, Task<string>> save = async a => await tool.ExecuteAsync(Newtonsoft.Json.Linq.JObject.FromObject(a), ctx);
+            Func<string> lastSystem = () => MockLlmServer.LastSystemPrompt;
+
+            // 1. the agent saves an entry; a new chat has it in its system prompt
+            await NewChat();
+            await SendAndWait("MEMSAVE");
+            var entries = MemoryStore.All(cfg);
+            Check("the agent saves an entry with save_memory (offered as a tool)",
+                MockLlmServer.LastTools.Contains("save_memory") && entries.Count == 1 && entries[0].Kind == "workflow" && entries[0].Text.Contains("deploy.sql")
+                && LastToolResult().StartsWith("Saved memory " + entries[0].Id));
+            await NewChat();
+            await SendAndWait("MEMUSE");
+            Check("a new chat has the memory in its system prompt (rules and the entry with its id)",
+                lastSystem().Contains("# Memory (saved in earlier chats)") && lastSystem().Contains("one topic per entry")
+                && lastSystem().Contains($"[{entries[0].Id} · ") && (await Js("document.getElementById('messages').innerText")).Contains("From memory: deploy.sql"));
+            Check("the memory is the last part of the system prompt (the prompt cache keeps everything before it)",
+                lastSystem().TrimEnd().EndsWith(entries[0].Text.Replace("\r\n", " ")));
+
+            // 2. a similar entry: the result points out the old one, the agent merges both into one
+            await SendAndWait("MEMSIMILAR");
+            var merged = MemoryStore.All(cfg);
+            var similarHint = MockLlmServer.MainRequests.Select(r => r.Last).OfType<Newtonsoft.Json.Linq.JObject>()
+                .Any(m => (string)m["role"] == "tool" && ((string)m["content"] ?? "").Contains("look like the same topic") && ((string)m["content"]).Contains(entries[0].Id));
+            Check("saving a similar entry points out the old one, and the merged entry replaces both",
+                similarHint && merged.Count == 1 && merged[0].Text.Contains("release ticket") && merged[0].Id != entries[0].Id && merged[0].Created == entries[0].Created);
+
+            // 3. final answer and save_memory in one response: the request ends there (no repeated answer)
+            await NewChat();
+            await SendAndWait("MEMFINAL");
+            var text = await Js("document.getElementById('messages').innerText");
+            Check("a final answer sent together with save_memory ends the request (no repeated answer)",
+                !text.Contains("REPEATED SUMMARY") && System.Text.RegularExpressions.Regex.Matches(text, "MEMFINAL-UNIQUE").Count == 1 && MemoryStore.All(cfg).Count == 2);
+
+            // 4. forget: the agent removes an entry
+            await NewChat();
+            int before = MemoryStore.All(cfg).Count;
+            await SendAndWait("MEMFORGET");
+            Check("the agent removes an entry it is asked to forget", MemoryStore.All(cfg).Count == before - 1 && LastToolResult().StartsWith("Removed m"));
+
+            // 5. limits of the tool
+            var secret = await save(new { memory = "Connect to the test database as scott/tiger@FREEPDB1 for the order tests.", kind = "environment" });
+            var secret2 = await save(new { memory = "The deploy account has password: Geheim123", kind = "environment" });
+            Check("entries with passwords or connect strings are refused", secret.StartsWith("Not saved") && secret2.StartsWith("Not saved") && secret.Contains("password"));
+            var tooLong = await save(new { memory = new string('x', MemoryStore.MaxEntryChars + 1), kind = "technique" });
+            Check("an entry above the size limit is refused", tooLong.StartsWith("Not saved") && tooLong.Contains(MemoryStore.MaxEntryChars.ToString()));
+            var unknown = await save(new { remove = new[] { "m000000" } });
+            Check("an unknown id changes nothing and lists the entries", unknown.StartsWith("Error: no entry with the id m000000") && unknown.Contains("[m"));
+            var first = await save(new { memory = "Use EXPLAIN_PLAN_HELPER.show for readable plans.", kind = "technique" });
+            var again = await save(new { memory = "Use EXPLAIN_PLAN_HELPER.show for readable plans", kind = "technique" });
+            Check("saving the same entry again only renews its date", first.StartsWith("Saved memory") && again.StartsWith("This is already saved as"));
+            Check("a successful save tells the model to end without repeating its answer", first.Contains("end now without repeating the answer"));
+            var badKind = await save(new { memory = "Something", kind = "misc" });
+            Check("an unknown kind is refused", badKind.StartsWith("Error: kind must be"));
+            MemoryStore.Update(cfg, list =>
+            {
+                for (int i = 0; list.Sum(e => e.Text.Length) + 790 <= MemoryStore.MaxTotalChars; i++)
+                    list.Add(new MemoryEntry { Id = MemoryStore.NewId(list), Kind = "technique", Text = $"Filler {i} " + new string('f', 780), Created = DateTime.Now, Updated = DateTime.Now });
+                return ("", true);
+            });
+            var full = await save(new { memory = "One more technique that does not fit: " + new string('z', 400), kind = "technique" });
+            Check("a full memory takes nothing new until it is tidied up (merge or remove)",
+                full.StartsWith("Not saved: the memory is full") && full.Contains("replaces") && MemoryStore.TotalChars(MemoryStore.All(cfg)) <= MemoryStore.MaxTotalChars);
+            Check("helper agents see the entries as notes (read-only)", SystemPrompt.BuildSubtask(cfg).Contains("# Notes from earlier chats") && !SystemPrompt.BuildSubtask(cfg).Contains("save_memory"));
+
+            // 6. retention: entries not updated within the period are left out and deleted
+            MemoryStore.DeleteAll();
+            MemoryStore.Update(cfg, list =>
+            {
+                list.Add(new MemoryEntry { Id = "mold001", Kind = "environment", Text = "An old fact.", Created = DateTime.Now.AddDays(-40), Updated = DateTime.Now.AddDays(-40) });
+                list.Add(new MemoryEntry { Id = "mnew001", Kind = "environment", Text = "A recent fact.", Created = DateTime.Now, Updated = DateTime.Now });
+                return ("", true);
+            });
+            var retention = cfg.Clone();
+            retention.MemoryRetentionDays = 30;
+            bool hidden = MemoryStore.All(retention).Select(e => e.Id).SequenceEqual(new[] { "mnew001" });
+            LocalData.Cleanup(retention);
+            Check("entries older than the retention period are left out and deleted by the cleanup",
+                hidden && MemoryStore.All(cfg).Select(e => e.Id).SequenceEqual(new[] { "mnew001" }) && !File.ReadAllText(MemoryStore.FilePath).Contains("mold001"));
+
+            // 7. the settings: list, delete one, delete all, switch off
+            MemoryStore.Update(cfg, list =>
+            {
+                list.Add(new MemoryEntry { Id = "mui0001", Kind = "workflow", Text = "The user wants changes as a diff before compiling.", Created = DateTime.Now, Updated = DateTime.Now });
+                return ("", true);
+            });
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(1200);
+            await Js("document.getElementById('memoryList').closest('.setting').previousElementSibling.previousElementSibling.scrollIntoView()");
+            await Task.Delay(300);
+            await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "memory-settings.png"));
+            var list = await Js("document.getElementById('memoryList').innerText");
+            Check("the settings list the entries with their kind: " + list.Replace("\n", " | "),
+                await Js("document.querySelectorAll('#memoryList .mem').length") == "2" && list.Contains("Workflow") && list.Contains("changes as a diff")
+                && (await Js("document.getElementById('memoryInfo').textContent")).Contains("2 entries"));
+            await Js("document.querySelector('#memoryList .mem button').click()");
+            await Task.Delay(800);
+            Check("an entry can be deleted in the settings", await Js("document.querySelectorAll('#memoryList .mem').length") == "1" && MemoryStore.All(cfg).Count == 1);
+            await Js("window.confirm = () => true; document.getElementById('btnDeleteMemories').click()");
+            await Task.Delay(800);
+            Check("Delete All Memories deletes everything", await Js("document.querySelectorAll('#memoryList .mem').length") == "0" && MemoryStore.All(cfg).Count == 0
+                && !File.Exists(MemoryStore.FilePath) && (await Js("document.getElementById('memoryResult').textContent")).Contains("Deleted memory entries: 1."));
+            await Js("document.getElementById('MemoryEnabled').checked = false; document.getElementById('btnSaveSettings').click()");
+            await Task.Delay(1000);
+            await NewChat();
+            await SendAndWait("MEMUSE");
+            Check("switched off: no memory section and no save_memory tool", !AgentConfig.Load().MemoryEnabled
+                && !lastSystem().Contains("# Memory") && !MockLlmServer.LastTools.Contains("save_memory"));
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(1000);
+            await Js("document.getElementById('MemoryEnabled').checked = true; document.getElementById('btnSaveSettings').click()");
+            await Task.Delay(1000);
+            Check("switched on again", AgentConfig.Load().MemoryEnabled);
+        }
+
+        /// <summary>
+        /// Decisions with ask_user: the rules that make the model use it, an answer typed into the input box, and a question
+        /// written into the answer while tasks are open (the nudge asks for ask_user instead).
+        /// </summary>
+        private async Task AskUserChecks()
+        {
+            await NewChat();
+            await SendAndWait("Answer briefly: decisions?");
+            var sys = MockLlmServer.LastSystemPrompt;
+            Check("the rules tell the model to ask decisions with ask_user, not in its text",
+                sys.Contains("Decisions belong to the user, and ask_user is how you get them") && sys.Contains("Never write such a question at the end of your answer")
+                && sys.Contains("get it with ask_user (below) and go on with the answer") && sys.Contains("ask the user with ask_user (a short question with answer options)"));
+            Check("the ask_user description prefers it to a question at the end of an answer",
+                MockLlmServer.LastRequestToolsJson.Contains("always better than ending your answer with a question"));
+            Check("a question at the end of an answer is recognized (also with closing markdown)",
+                AgentSession.EndsWithQuestion("Fertig.\n\n**Soll ich Variante A oder B nehmen?**") && !AgentSession.EndsWithQuestion("Was ist zu tun? Ich habe es erledigt."));
+
+            // the agent waits for an answer: text typed into the input box answers the question (it is not queued)
+            await NewChat();
+            await Submit("TOOL: ask_user {\"question\":\"Which table?\",\"options\":[\"EMP\",\"DEPT\"]}");
+            bool card = false;
+            for (int i = 0; i < 60 && !card; i++) { await Task.Delay(100); card = await Js("document.querySelector('.approval.question:not(.done)') ? 'y' : 'n'") == "y"; }
+            var placeholder = await Js("document.getElementById('input').placeholder");
+            await Js("(() => { const i = document.getElementById('input'); i.value = 'BONUS (the new one)'; autosize(); submit(); })()");
+            await WaitIdle();
+            Check($"while a question is open, text typed into the input box answers it ({placeholder})",
+                card && placeholder.Contains("answer to the question") && MockLlmServer.MainRequests.Any(r => r.ToString().Contains("The user answered: BONUS (the new one)"))
+                && (await Js("document.querySelector('.approval.question').innerText")).Contains("Answer: BONUS (the new one)")
+                && await Js("document.querySelectorAll('#queue .qitem').length + '/' + document.querySelectorAll('.msg.user.queued').length") == "0/0");
+
+            // a question written into the answer while tasks are open: the nudge asks for ask_user, the card's answer goes on
+            await NewChat();
+            await Submit("ASKTEXT");
+            card = false;
+            for (int i = 0; i < 100 && !card; i++) { await Task.Delay(100); card = await Js("document.querySelector('.approval.question:not(.done)') ? 'y' : 'n'") == "y"; }
+            await Task.Delay(800); // the card ignores clicks in its first moment
+            await Js("document.querySelector('.approval.question:not(.done) button[data-i]').click()");
+            await WaitIdle();
+            var nudge = MockLlmServer.MainRequests.SelectMany(r => r).OfType<Newtonsoft.Json.Linq.JObject>()
+                .Select(m => (string)m["content"] ?? "").LastOrDefault(c => c.StartsWith("[auto-continue] You ended with a question") && c.Contains("Variante wählen")) ?? "";
+            Check("a question in the text with open tasks: the nudge asks for ask_user, and the request goes on with the answer",
+                card && nudge.Contains("ask it now with ask_user") && nudge.Contains("Variante wählen")
+                && MockLlmServer.MainRequests.Last().ToString().Contains("The user chose: A (empfohlen)")
+                && (await Js("document.getElementById('messages').innerText")).Contains("Fertig mit der gewählten Variante."));
+
+            // asking permission for the proposed change: recognized (but not offers or other questions), and nudged once
+            var permission = new[] { "Soll ich diese Löschung durchführen?", "Ich habe das Statement vorbereitet.\n\n**Soll ich das so anlegen?**", "Möchten Sie, dass ich die Änderung ausführe?",
+                                     "Soll ich fortfahren?", "Shall I run this?", "Do you want me to apply these changes?", "Should I go ahead?" };
+            var notPermission = new[] { "Möchten Sie eine der Tabellen im Detail ansehen (Spalten, Indizes, Constraints)?", "Soll ich auch einen Index anlegen?",
+                                        "Soll ich die betroffenen Objekte für Sie öffnen, damit Sie den Code prüfen können?", "Would you like me to add an index as well?",
+                                        "Soll ich die Änderung für Sie vorbereiten?", "Was meinen Sie mit Kunde?" };
+            var wrongPermission = permission.Where(s => !AgentSession.AsksPermission(s)).Concat(notPermission.Where(AgentSession.AsksPermission)).ToList();
+            Check("asking permission for the proposed change is recognized, offers and other questions are not" + (wrongPermission.Count > 0 ? ": " + string.Join(" / ", wrongPermission) : ""),
+                wrongPermission.Count == 0);
+            await NewChat();
+            await Submit("ASKPERM");
+            card = false;
+            for (int i = 0; i < 100 && !card; i++) { await Task.Delay(100); card = await Js("document.querySelector('.approval.question:not(.done)') ? 'y' : 'n'") == "y"; }
+            await Task.Delay(800);
+            await Js("document.querySelector('.approval.question:not(.done) button[data-i]').click()");
+            await WaitIdle();
+            var permText = await Js("document.getElementById('messages').innerText");
+            Check("a permission question gets one nudge: the hidden choice is asked with ask_user, then the request goes on",
+                card && permText.Contains("asked whether to carry out the change") && MockLlmServer.MainRequests.Last().ToString().Contains("The user chose: Die vollständigsten (empfohlen)")
+                && permText.Contains("Erledigt mit der gewählten Regel."));
+        }
+
+        /// <summary>/skill: list, start, pull from the skill sources when missing, not found, install from an address.</summary>
+        private async Task SkillCommandChecks()
+        {
+            if (_skillsWeb == null) { _skillsWeb = new MockSkillsServer(18767); _skillsWeb.Start(); }
+            var web = _skillsWeb;
+            var personal = SkillsLoader.PersonalSkillsDir;
+            foreach (var n in new[] { "cmd-local", "cmd-installed", "cmd-folder", "cmd-zip" })
+                if (Directory.Exists(Path.Combine(personal, n))) Directory.Delete(Path.Combine(personal, n), true);
+            Directory.CreateDirectory(Path.Combine(personal, "cmd-local"));
+            File.WriteAllText(Path.Combine(personal, "cmd-local", "SKILL.md"), "---\nname: cmd-local\ndescription: A local skill for the slash command checks.\n---\nCMD-LOCAL-BODY");
+            // a web source of the team; its local copy does not know cmd-pulled yet
+            web.Files["/team/skills.zip"] = MockSkillsServer.Zip(("skills/cmd-old/SKILL.md", "---\nname: cmd-old\ndescription: Already in the copy.\n---\nCMD-OLD-BODY"));
+            if (Directory.Exists(RemoteSkills.DirFor(web.Url("/team/skills.zip")))) Directory.Delete(RemoteSkills.DirFor(web.Url("/team/skills.zip")), true);
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(800);
+            await Js("document.getElementById('SkillsPath').value = " + JsonConvert.SerializeObject(web.Url("/team/skills.zip")) + "; document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(1000);
+            SkillsLoader.Load(AgentConfig.Load()); // the copy of the team's skills, without cmd-pulled
+            web.Files["/team/skills.zip"] = MockSkillsServer.Zip(("skills/cmd-old/SKILL.md", "---\nname: cmd-old\ndescription: Already in the copy.\n---\nCMD-OLD-BODY"),
+                ("skills/cmd-pulled/SKILL.md", "---\nname: cmd-pulled\ndescription: Published after the last download.\n---\nCMD-PULLED-BODY"));
+            Func<Task<string>> messages = () => Js("document.getElementById('messages').innerText");
+            Func<Task> settle = async () => { for (int i = 0; i < 30 && !(await Js("document.querySelector('#messages .msg.info, #messages .error') ? 'y' : 'n'")).Equals("y"); i++) await Task.Delay(200); await Task.Delay(300); };
+
+            // 1. /skill lists the skills (the command is not left as a request in the chat)
+            await NewChat();
+            await Submit("/skill");
+            await settle();
+            var text = await messages();
+            Check("/skill lists the skills and how to start or install one: " + text.Replace("\n", " | "),
+                text.Contains("/cmd-local") && text.Contains("/cmd-old") && text.Contains("/skill address") && await Js("document.querySelectorAll('.msg.user').length") == "0");
+
+            // 2. /skill name: starts the skill with the text after it
+            await NewChat();
+            await SendAndWait("/skill cmd-local Answer briefly: with the skill");
+            Check("/skill name starts the skill with the rest of the line",
+                MockLlmServer.LastUserContent.Contains("started the skill \"cmd-local\"") && MockLlmServer.LastUserContent.Contains("CMD-LOCAL-BODY")
+                && MockLlmServer.LastUserContent.Contains("Answer briefly: with the skill"));
+
+            // 3. a skill the copy does not have yet: the sources are read again, the skill is pulled and started
+            await NewChat();
+            await SendAndWait("/skill cmd-pulled Answer briefly: pulled");
+            text = await messages();
+            Check("/skill pulls a skill that is not here yet from the skill sources and starts it",
+                text.Contains("The skill cmd-pulled is not here yet") && text.Contains("Found the skill cmd-pulled")
+                && MockLlmServer.LastUserContent.Contains("CMD-PULLED-BODY"));
+            Check("the pulled skill is offered as /name afterwards", (await Js("JSON.stringify(commands.map(c => c.name))")).Contains("cmd-pulled"));
+
+            // 4. not there at all: a clear error, no model request
+            int requests = MockLlmServer.MainRequests.Count;
+            await NewChat();
+            await SendAndWait("/skill cmd");
+            text = await messages();
+            Check("/skill with an unknown name: error with similar names and what exists, no model request: " + text.Replace("\n", " | "),
+                text.Contains("There is no skill named cmd") && text.Contains("Did you mean") && text.Contains("/cmd-local") && text.Contains("Available:")
+                && MockLlmServer.MainRequests.Count == requests);
+
+            // 5. install from a web address, a folder and a zip file
+            web.Text("/one/SKILL.md", "---\nname: cmd-installed\ndescription: Installed from a web address.\n---\nCMD-INSTALLED-BODY");
+            await NewChat();
+            await Submit("/skill " + web.Url("/one/SKILL.md"));
+            await settle();
+            text = await messages();
+            Check("/skill <web address> installs the skill into the personal folder: " + text.Replace("\n", " | "),
+                File.Exists(Path.Combine(personal, "cmd-installed", "SKILL.md")) && text.Contains("Installed into your personal skills folder") && text.Contains("/cmd-installed"));
+            var src = Path.Combine(Path.GetTempPath(), "plsqldevagent-harness-data", "skill-install");
+            if (Directory.Exists(src)) Directory.Delete(src, true);
+            Directory.CreateDirectory(Path.Combine(src, "folder", "cmd-folder", "examples"));
+            File.WriteAllText(Path.Combine(src, "folder", "cmd-folder", "SKILL.md"), "---\nname: cmd-folder\ndescription: From a folder.\n---\nCMD-FOLDER-BODY");
+            File.WriteAllText(Path.Combine(src, "folder", "cmd-folder", "examples", "x.sql"), "select 1 from dual;");
+            Directory.CreateDirectory(Path.Combine(src, "folder", "broken"));
+            File.WriteAllText(Path.Combine(src, "folder", "broken", "SKILL.md"), "---\nname: Broken Skill!\ndescription: An invalid name.\n---\nBody.");
+            await NewChat();
+            await Submit("/skill " + Path.Combine(src, "folder"));
+            await settle();
+            text = await messages();
+            Check("/skill <folder> installs its skills with their files and names the broken one: " + text.Replace("\n", " | "),
+                File.Exists(Path.Combine(personal, "cmd-folder", "examples", "x.sql")) && text.Contains("/cmd-folder") && text.Contains("Not installed")
+                && text.Contains("invalid name") && !Directory.Exists(Path.Combine(personal, "broken skill!")));
+            File.WriteAllBytes(Path.Combine(src, "pack.zip"), MockSkillsServer.Zip(("x/cmd-zip/SKILL.md", "---\nname: cmd-zip\ndescription: From a zip file.\n---\nCMD-ZIP-BODY")));
+            await NewChat();
+            await Submit("/skill " + Path.Combine(src, "pack.zip"));
+            await settle();
+            Check("/skill <zip file> installs its skill", File.Exists(Path.Combine(personal, "cmd-zip", "SKILL.md")) && (await messages()).Contains("/cmd-zip"));
+            web.Text("/one/SKILL.md", "---\nname: cmd-installed\ndescription: Installed from a web address, version 2.\n---\nCMD-INSTALLED-BODY-2");
+            await NewChat();
+            await Submit("/skill " + web.Url("/one/SKILL.md"));
+            await settle();
+            Check("installing again updates the skill", File.ReadAllText(Path.Combine(personal, "cmd-installed", "SKILL.md")).Contains("BODY-2") && (await messages()).Contains("updated"));
+            await NewChat();
+            await Submit("/skill " + Path.Combine(src, "does-not-exist"));
+            await settle();
+            Check("/skill with a path that does not exist: a clear error", (await messages()).Contains("does not exist"));
+            await NewChat();
+            await SendAndWait("/skill cmd-zip Answer briefly: installed");
+            Check("an installed skill can be started right away", MockLlmServer.LastUserContent.Contains("CMD-ZIP-BODY"));
+
+            foreach (var n in new[] { "cmd-local", "cmd-installed", "cmd-folder", "cmd-zip" })
+                if (Directory.Exists(Path.Combine(personal, n))) Directory.Delete(Path.Combine(personal, n), true);
+            await Js("document.getElementById('btnSettings').click()");
+            await Task.Delay(800);
+            await Js("document.getElementById('SkillsPath').value = ''; document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(1000);
         }
 
         /// <summary>Team configuration (mcp.json), prompts as slash commands, resources as @server:… mentions.</summary>

@@ -31,9 +31,9 @@ namespace PlsqlDevAgent.Agent
         public static readonly TimeSpan RefreshAfter = TimeSpan.FromMinutes(15);
         private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
         private const int MaxDownloadBytes = 20 * 1024 * 1024;
-        private const int MaxFileBytes = 5 * 1024 * 1024;
-        private const long MaxTotalBytes = 50L * 1024 * 1024;
-        private const int MaxFiles = 500;
+        internal const int MaxFileBytes = 5 * 1024 * 1024;
+        internal const long MaxTotalBytes = 50L * 1024 * 1024;
+        internal const int MaxFiles = 500;
         private const string InfoFile = ".plpilot-source.json";
 
         public static bool IsUrl(string entry) =>
@@ -146,21 +146,23 @@ namespace PlsqlDevAgent.Agent
             return ex.Message;
         }
 
-        /// <summary>Downloads the skills into a new folder and replaces the copy with it (the old copy stays if anything fails).</summary>
-        private static void Download(string url, AgentConfig cfg, string dir)
+        /// <summary>
+        /// Downloads the skills at <paramref name="url"/> (zip, index or single SKILL.md) into the folder
+        /// <paramref name="target"/>; returns the format. Throws with a readable message (/skill shows it, too).
+        /// </summary>
+        internal static string Fetch(string url, AgentConfig cfg, string target)
         {
             var uri = new Uri(url);
-            var tmp = dir + ".new-" + Guid.NewGuid().ToString("N").Substring(0, 8);
             using (var http = new HttpClient(HttpFactory.Handler(cfg.UseSystemProxy, cfg.TrustedCertificates, cfg.SkillsWindowsLogin)) { Timeout = RequestTimeout })
             {
                 try
                 {
-                    Directory.CreateDirectory(tmp);
+                    Directory.CreateDirectory(target);
                     var bytes = Get(http, uri, MaxDownloadBytes, main: true);
                     string format;
                     if (bytes.Length >= 4 && bytes[0] == 'P' && bytes[1] == 'K' && bytes[2] == 3 && bytes[3] == 4)
                     {
-                        ExtractZip(bytes, tmp);
+                        ExtractZip(bytes, target);
                         format = "zip";
                     }
                     else
@@ -169,38 +171,57 @@ namespace PlsqlDevAgent.Agent
                         var trimmed = text.TrimStart();
                         if (trimmed.StartsWith("{") || trimmed.StartsWith("["))
                         {
-                            DownloadIndex(http, uri, text, tmp);
+                            DownloadIndex(http, uri, text, target);
                             format = "index";
                         }
                         else if (SkillsLoader.FrontMatter(text, out _).Count > 0 || uri.AbsolutePath.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
                         {
-                            SkillsLoader.FrontMatter(text, out _).TryGetValue("name", out var name);
                             var segments = uri.AbsolutePath.Trim('/').Split('/');
-                            if (string.IsNullOrWhiteSpace(name)) name = segments.Length >= 2 ? segments[segments.Length - 2] : "skill";
-                            name = SafeSegment(name.Trim().ToLowerInvariant());
-                            Write(tmp, name + "/" + SkillsLoader.FileName, Encoding.UTF8.GetBytes(text));
+                            WriteSingleSkill(text, segments.Length >= 2 ? segments[segments.Length - 2] : "skill", target);
                             format = "skill";
                         }
                         else throw new InvalidDataException(L.T("The address is neither a zip file, an index (JSON with \"files\") nor a SKILL.md."));
                     }
-                    if (!Directory.EnumerateFiles(tmp, SkillsLoader.FileName, SearchOption.AllDirectories).Any())
+                    if (!Directory.EnumerateFiles(target, SkillsLoader.FileName, SearchOption.AllDirectories).Any())
                         throw new InvalidDataException(L.T("The download contains no SKILL.md."));
-                    File.WriteAllText(Path.Combine(tmp, InfoFile), JsonConvert.SerializeObject(new SourceInfo { Url = url, Downloaded = DateTime.Now, Format = format }), Encoding.UTF8);
+                    return format;
+                }
+                catch (Exception ex) when (!(ex is InvalidDataException)) { throw new InvalidDataException(Describe(url, ex), ex); }
+            }
+        }
 
-                    // replace the old copy
-                    if (Directory.Exists(dir))
-                    {
-                        var old = dir + ".old-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-                        Directory.Move(dir, old);
-                        try { Directory.Delete(old, true); } catch (Exception ex) { Log.Warn($"Old copy of skills {old} not deleted: {ex.Message}"); }
-                    }
-                    Directory.Move(tmp, dir);
-                    Log.Info($"Skills downloaded from {url} ({format}) to {dir}");
-                }
-                finally
+        /// <summary>One SKILL.md as &lt;target&gt;/&lt;name&gt;/SKILL.md (the name from its header, else <paramref name="fallbackName"/>).</summary>
+        internal static void WriteSingleSkill(string text, string fallbackName, string target)
+        {
+            SkillsLoader.FrontMatter(text, out _).TryGetValue("name", out var name);
+            if (string.IsNullOrWhiteSpace(name)) name = fallbackName;
+            Write(target, SafeSegment(name.Trim().ToLowerInvariant()) + "/" + SkillsLoader.FileName, Encoding.UTF8.GetBytes(text));
+        }
+
+        /// <summary>Downloads the skills into a new folder and replaces the copy with it (the old copy stays if anything fails).</summary>
+        private static void Download(string url, AgentConfig cfg, string dir)
+        {
+            var tmp = dir + ".new-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            try
+            {
+                string format;
+                try { format = Fetch(url, cfg, tmp); }
+                catch (InvalidDataException ex) when (ex.InnerException != null) { throw ex.InnerException; } // described by Get's caller
+                File.WriteAllText(Path.Combine(tmp, InfoFile), JsonConvert.SerializeObject(new SourceInfo { Url = url, Downloaded = DateTime.Now, Format = format }), Encoding.UTF8);
+
+                // replace the old copy
+                if (Directory.Exists(dir))
                 {
-                    try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
+                    var old = dir + ".old-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                    Directory.Move(dir, old);
+                    try { Directory.Delete(old, true); } catch (Exception ex) { Log.Warn($"Old copy of skills {old} not deleted: {ex.Message}"); }
                 }
+                Directory.Move(tmp, dir);
+                Log.Info($"Skills downloaded from {url} ({format}) to {dir}");
+            }
+            finally
+            {
+                try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
             }
         }
 
@@ -249,7 +270,7 @@ namespace PlsqlDevAgent.Agent
             }
         }
 
-        private static void ExtractZip(byte[] bytes, string tmp)
+        internal static void ExtractZip(byte[] bytes, string tmp)
         {
             using (var zip = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read))
             {

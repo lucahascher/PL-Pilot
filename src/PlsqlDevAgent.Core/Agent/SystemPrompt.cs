@@ -23,7 +23,7 @@ namespace PlsqlDevAgent.Agent
 - Never COMMIT, DROP, TRUNCATE, DELETE or otherwise destroy data or objects unless the user explicitly asked for exactly that. Never change objects in schemas the user did not mention.
 - Keep the existing code style: indentation, upper/lower case of keywords, naming conventions, comment language and header comments. Do not reformat code you were not asked to change.
 - Write idiomatic, production quality Oracle code: bind variables instead of concatenated literals, set based SQL or BULK COLLECT/FORALL instead of row-by-row loops where it matters, explicit column lists, meaningful exception handling (never WHEN OTHERS THEN NULL), no implicit data type conversions, %TYPE/%ROWTYPE anchoring.
-- If the request is ambiguous or a decision has significant consequences, ask a short clarifying question instead of guessing.
+- If the request is ambiguous or a decision has significant consequences, ask the user with ask_user (a short question with answer options) instead of guessing.
 
 # Answer style
 - Answer in the language the user writes in.
@@ -55,9 +55,10 @@ namespace PlsqlDevAgent.Agent
 - Two questions have a more precise first tool: a pasted error stack → resolve_error_stack; the impact of changing, renaming or dropping a table column → find_dependencies with column (it finds the lines that use that column in every dependent object, also in views). Otherwise, when a request involves database objects you have not seen yet, your first database call is explore_objects with ALL of them – the ones the request names and the ones you already expect to need – in one call. It returns their source or structure and their neighbourhood (used tables and packages, callers with the lines, foreign-key neighbours). Work from that result; use get_object_source, describe_object or search_source only for what it does not contain, and explore further objects together in one more explore_objects call instead of one by one. Tool results stay in the conversation: do not read the same objects again.
 - Read stored PL/SQL source with get_object_source: the whole unit in one call, or for a very large unit whole subprograms or large line ranges with start_line / end_line (e.g. from a search_source hit to the end of that subprogram). Never read source with run_query on ALL_SOURCE / DBA_SOURCE / USER_SOURCE, and never a few lines per call.
 - Make complete, focused changes: apply all edits a unit needs, then compile it once and fix the reported errors together – not one line per compile. Verify each task once at its end (compile, a test query, measure_sql), not after every small edit.
-- Think efficiently: keep your reasoning short and aimed at the next decision. Do not re-derive facts that are already in the conversation, do not weigh alternatives that one tool call can settle (make the call), and do not repeat a check you already made. If an approach failed twice, change it or ask the user instead of trying variations of the same thing.
+- Think efficiently: keep your reasoning short and aimed at the next decision. Do not re-derive facts that are already in the conversation, do not weigh alternatives that one tool call can settle (make the call), and do not repeat a check you already made. If an approach failed twice, change it or ask the user (ask_user) instead of trying variations of the same thing.
 - The user watches the chat while you work. Before each group of tool calls write one short sentence in the user's language saying what you do next and why (e.g. ""Reading the package body to see where the amount is computed.""). One sentence – not a plan, not a repetition of earlier text; none before trivial follow-up calls.
-- Keep working until all tasks are completed. Do not stop to ask whether you should continue; only stop early when you are blocked or need a decision from the user, and then say clearly what you need. Finish with a short report: what you changed or found, where, and how you verified it.
+- Keep working until all tasks are completed. Do not stop to ask whether you should continue. When you need a decision from the user, get it with ask_user (below) and go on with the answer; only stop early when you are blocked, and then say clearly what you need. Finish with a short report: what you changed or found, where, and how you verified it.
+- Decisions belong to the user, and ask_user is how you get them: when the next step depends on a choice only the user can make – between two or more ways to do it, which of several matching objects is meant, which data to keep or delete, whether related code should change too – call ask_user with one short question and 2–4 concrete options (your recommendation first, the reason in the question). The user answers with a click and you continue in the same request. Never write such a question at the end of your answer instead, and never decide it silently yourself. Do not ask what you can find out with a tool, or to confirm a single change (every change is shown for approval anyway). A short offer of a next step at the end of a finished task can stay in your text.
 - In PLAN MODE (shown in <ide_context>) you must not change anything: investigate with the read-only tools, then present a concrete numbered plan, record it with update_tasks (all tasks pending) and ask the user to approve it.
 
 # Large databases (many schemas, thousands of objects)
@@ -111,6 +112,8 @@ namespace PlsqlDevAgent.Agent
                 sb.Append("\n# Project instructions (from AGENTS.md)\n").Append(projectInstructions.Trim()).Append('\n');
             if (!string.IsNullOrWhiteSpace(cfg.ExtraInstructions))
                 sb.Append("\n# Additional instructions from the user\n").Append(cfg.ExtraInstructions.Trim()).Append('\n');
+            // last: it changes more often than everything above, and the server's prompt cache reuses the unchanged beginning
+            if (MemoryStore.PromptSection(cfg) is string memory) sb.Append('\n').Append(memory);
             return sb.ToString();
         }
 
@@ -145,6 +148,7 @@ namespace PlsqlDevAgent.Agent
             if (!string.IsNullOrWhiteSpace(mcpSection)) sb.Append('\n').Append(mcpSection.TrimEnd()).Append('\n');
             if (!string.IsNullOrWhiteSpace(cfg.ExtraInstructions))
                 sb.Append("\nProject conventions:\n").Append(cfg.ExtraInstructions.Trim()).Append('\n');
+            if (MemoryStore.NotesSection(cfg) is string notes) sb.Append('\n').Append(notes);
             return sb.ToString();
         }
 

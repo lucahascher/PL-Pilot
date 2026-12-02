@@ -116,10 +116,12 @@ namespace PlsqlDevAgent.Agent.Tools
         public const string ToolName = "ask_user";
         public override string Name => ToolName;
         public override string Description =>
-            "Asks the user a question that only the user can decide, with 2 to 5 answer options shown as buttons (the user " +
-            "can also type another answer). Waits for the answer and returns it, so you can continue in the same turn. " +
-            "Use it for real decisions – e.g. whether a change goes to the database, the local files or both – not to " +
-            "confirm single actions (changes are shown for approval anyway) and not for things you can find out yourself.";
+            "Asks the user to decide something only the user can decide, with 2 to 5 answer options shown as buttons (the " +
+            "user can also type another answer). Waits for the answer and returns it, so you continue in the same request – " +
+            "always better than ending your answer with a question. Use it for real decisions: which of two ways to implement " +
+            "something, which of several matching objects is meant, which rows to keep when data would be lost, whether related " +
+            "code should change too. Put your recommendation first and say why in the question. Not for confirming single " +
+            "changes (they are shown for approval anyway) and not for things you can find out with a tool.";
         public override JObject Parameters => new JObject
         {
             ["type"] = "object",
