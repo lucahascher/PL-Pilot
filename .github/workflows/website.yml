@@ -1,0 +1,167 @@
+name: Website
+
+# Builds the website image (website/), pushes it to ghcr.io and rolls it out to the
+# Kubernetes cluster on the VPS (kubeConfigVPS: plpilot_site/), the same way
+# watchpact_backend's deploy workflow does it.
+#
+# Needs in this repository (Settings -> Environments -> "website"):
+#   secrets   PRODUCTION_HOST, PRODUCTION_USER, PRODUCTION_SSH_KEY, KUBE_REPO_PATH,
+#             KUBE_REPO_WRITE_KEY (write deploy key of kubeConfigVPS)
+#   variable  SITE_URL, e.g. https://plpilot.example (canonical URL + health check)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/website.yml'
+  workflow_dispatch:
+
+# Never run two rollouts at the same time; a newer one waits for the running one
+concurrency:
+  group: website
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/lucahascher/plpilot-site
+
+jobs:
+  build:
+    # Forks have neither the secrets nor the cluster
+    if: github.repository == 'lucahascher/PL-Pilot'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Compute image tag
+      id: tag
+      run: echo "tag=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+
+    - name: Log in to ghcr.io
+      uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Build and push
+      uses: docker/build-push-action@v6
+      with:
+        context: website
+        build-args: VITE_SITE_URL=${{ vars.SITE_URL }}
+        push: true
+        tags: |
+          ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
+          ${{ env.IMAGE }}:latest
+        # Links the package to this repo, so the repo's Actions keep access to it
+        labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+        cache-from: type=gha,scope=plpilot-site
+        cache-to: type=gha,mode=max,scope=plpilot-site
+
+  deploy:
+    if: github.repository == 'lucahascher/PL-Pilot'
+    runs-on: ubuntu-latest
+    needs: build
+    environment:
+      name: website
+      url: ${{ vars.SITE_URL }}
+
+    steps:
+    - name: Setup SSH
+      run: |
+        mkdir -p ~/.ssh
+        echo "${{ secrets.PRODUCTION_SSH_KEY }}" > ~/.ssh/deploy_key
+        chmod 600 ~/.ssh/deploy_key
+        ssh-keyscan -H ${{ secrets.PRODUCTION_HOST }} >> ~/.ssh/known_hosts
+
+    - name: Roll out to the cluster
+      env:
+        PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
+        PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
+        KUBE_REPO_PATH: ${{ secrets.KUBE_REPO_PATH }}
+        TAG: ${{ needs.build.outputs.tag }}
+      # The script is quoted ('EOF'), so nothing in it is expanded on the runner;
+      # the tag and repo path are passed in as arguments instead.
+      run: |
+        ssh -i ~/.ssh/deploy_key "${PRODUCTION_USER}@${PRODUCTION_HOST}" \
+          bash -s -- "$TAG" "$KUBE_REPO_PATH" << 'EOF'
+        set -euo pipefail
+        TAG="$1"
+        KUBE_REPO="$2"
+        NS=plpilot
+        IMAGE=ghcr.io/lucahascher/plpilot-site
+
+        echo "=== Updating cluster manifests ==="
+        git -C "$KUBE_REPO" pull --ff-only
+
+        if ! kubectl get deployment/plpilot-site -n "$NS" >/dev/null 2>&1; then
+          echo "✗ deployment/plpilot-site does not exist yet. Set it up once on the VPS:"
+          echo "  kubectl apply -k $KUBE_REPO/cluster/gateway && kubectl apply -k $KUBE_REPO/overlays/vps"
+          exit 1
+        fi
+
+        echo "=== Rolling out $TAG ==="
+        kubectl set image deployment/plpilot-site site="$IMAGE:$TAG" -n "$NS"
+        if ! kubectl rollout status deployment/plpilot-site -n "$NS" --timeout=3m; then
+          echo "✗ Rollout failed, rolling back to the previous version"
+          kubectl rollout undo deployment/plpilot-site -n "$NS"
+          kubectl get pods -n "$NS"
+          exit 1
+        fi
+
+        echo "=== Deployed $TAG ==="
+        kubectl get pods -n "$NS"
+        EOF
+
+    # Only reached after a successful rollout: the cluster repo now says which
+    # release runs, so a later `kubectl apply -k overlays/vps` keeps this image.
+    - name: Check out the cluster repo
+      uses: actions/checkout@v4
+      with:
+        repository: lucahascher/kubeConfigVPS
+        ssh-key: ${{ secrets.KUBE_REPO_WRITE_KEY }}
+        path: kube-config
+
+    - name: Record the release in the cluster repo
+      working-directory: kube-config
+      env:
+        TAG: ${{ needs.build.outputs.tag }}
+      run: |
+        yq -i "(.images[] | select(.name == \"${IMAGE}\")).newTag = \"${TAG}\"" \
+          overlays/vps/kustomization.yaml
+        # Re-running a deploy for the same commit changes nothing
+        if git diff --quiet; then
+          echo "Tag already at $TAG"
+          exit 0
+        fi
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git commit -am "release: plpilot-site ${TAG}"
+        # Someone (e.g. a watchpact release) may have pushed meanwhile
+        git pull --rebase --quiet
+        git push
+
+    - name: Sync the cluster repo on the VPS
+      env:
+        PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
+        PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
+        KUBE_REPO_PATH: ${{ secrets.KUBE_REPO_PATH }}
+      run: ssh -i ~/.ssh/deploy_key "${PRODUCTION_USER}@${PRODUCTION_HOST}" "git -C '${KUBE_REPO_PATH}' pull --ff-only"
+
+    - name: Verify deployment
+      if: vars.SITE_URL != ''
+      run: curl -fsS "${{ vars.SITE_URL }}/healthz"
+
+    - name: Cleanup
+      if: always()
+      run: rm -f ~/.ssh/deploy_key
