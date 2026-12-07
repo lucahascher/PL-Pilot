@@ -154,6 +154,13 @@ details.compacted .content { color: var(--fg); margin: 6px 0 0 20px; font-size: 
 .approval pre { max-height: 340px; overflow: auto; background: var(--code); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .approval .aactions { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px; align-items: center; }
 .approval .aactions input { flex: 1 1 140px; min-width: 120px; }
+/* questions of the agent: the text keeps its line breaks and lists, the options are listed one below the other (numbered) */
+.approval.question .ahead .qtext { flex: 1; min-width: 0; }
+.approval.question .ahead .qtext.content p { margin: 0 0 4px; }
+.approval.question .aactions { flex-direction: column; align-items: stretch; gap: 4px; counter-reset: qopt; }
+.approval.question .aactions button[data-i] { justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; counter-increment: qopt; padding: 4px 10px; }
+.approval.question .aactions button[data-i]::before { content: counter(qopt) "."; color: var(--desc); flex: none; min-width: 1.4em; }
+.approval.question .aactions input { flex: none; width: 100%; min-width: 0; box-sizing: border-box; margin-top: 2px; }
 .approval.done { background: transparent; }
 .approval .verdict { padding: 6px 12px; display: flex; gap: 6px; align-items: center; color: var(--desc); }
 .approval .verdict.ok .ic { color: var(--success); } .approval .verdict.bad .ic { color: var(--error); }
@@ -193,14 +200,21 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 #btnQueue:not(.show) { display: none; }
 .hint { color: var(--desc); font-size: 11px; margin-top: 4px; display: none; align-items: center; gap: 6px; }
 .hint.busy { display: flex; }
-.hint .act { color: var(--fg); white-space: nowrap; }
-.hint .thought { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-style: italic; }
-.hint .totals { white-space: nowrap; margin-left: auto; }
+/* a long label (tool, target, thought) is cut with "…"; its timer and the totals (step, time, tokens) always stay visible:
+   the label shrinks first, the totals only in a very narrow window (losing "Esc to stop" at their end first) */
+.hint { min-width: 0; overflow: hidden; }
+.hint .spinner { flex: none; }
+.hint .act { color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1000 auto; min-width: 48px; }
+.hint .atime { color: var(--fg); white-space: nowrap; flex: none; margin-left: -2px; }
+.hint .thought { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-style: italic; }
+.hint .totals { white-space: nowrap; margin-left: auto; flex: none; }
+.hint .esc { white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: clip; }
 /* the active editor window above the input: click to exclude it from the chat (crossed out) */
 .winrow { display: none; margin: 0 0 4px; gap: 6px; min-width: 0; }
 .winrow.show { display: flex; }
 .winchip.hidden { display: none; }
 .winchip.target { flex: none; }
+.winchip.sel { flex: none; }
 .winchip { font-size: 11px; border: 1px solid var(--widget-border); border-radius: 3px; padding: 1px 6px; background: var(--editor); color: var(--fg);
   display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; line-height: 16px; }
 .winchip:hover { background: var(--hover); }
@@ -211,6 +225,13 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 .tool .tdur { font-size: 11px; color: var(--desc); white-space: nowrap; padding: 0 6px; }
 .runsum { color: var(--desc); font-size: 11px; margin: 2px 0 6px; display: flex; align-items: center; gap: 5px; }
 .runsum .ic { width: 12px; height: 12px; }
+/* files the request created or changed that are not open in PL/SQL Developer (end of a request) */
+.filesum { border: 1px solid var(--widget-border); border-radius: 4px; background: var(--widget); margin: 4px 0 8px; padding: 6px 10px; font-size: 12px; }
+.filesum .fhead { display: flex; align-items: center; gap: 6px; color: var(--fg-strong); font-weight: 600; margin-bottom: 4px; }
+.filesum .frow { display: flex; align-items: center; gap: 8px; padding: 2px 0; min-width: 0; }
+.filesum .fpath { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, Consolas, monospace); }
+.filesum .ftag { flex: none; color: var(--success); font-size: 11px; }
+.filesum button { flex: none; }
 .meter { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--desc); white-space: nowrap; padding: 0 4px; }
 .meter .bar { width: 44px; height: 4px; border-radius: 2px; background: var(--widget-border); overflow: hidden; }
 .meter .bar i { display: block; height: 100%; background: var(--desc); width: 0; }
@@ -353,7 +374,11 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 #skillsList .sk-desc { color: var(--desc); margin: 1px 0 0 22px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 #skillsList .skill.bad .sk-desc { color: var(--error); }
 #shareResult.bad { color: var(--error); }
-#memoryList { max-width: 560px; font-size: 12px; }
+/* saved memory entries: collapsed by default, a scroll box when open (the list can grow to a few dozen entries) */
+.memorybox { max-width: 560px; margin-top: 4px; }
+.memorybox.hidden { display: none; }
+.memorybox > summary { color: var(--link, var(--focus)); font-size: 12px; padding: 2px 0; }
+#memoryList { font-size: 12px; max-height: 280px; overflow-y: auto; margin-top: 4px; padding: 0 6px; border: 1px solid var(--border); border-radius: 3px; }
 #memoryList.off { opacity: .55; }
 #memoryList .mem { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; border-top: 1px solid var(--border); }
 #memoryList .mem:last-child { border-bottom: 1px solid var(--border); }
@@ -403,7 +428,7 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
   <div id="tasks" class="tasks open"></div>
   <div id="queue" class="queue"></div>
   <div class="inputbox">
-    <div class="winrow" id="winRow"><button class="winchip" id="winChip"></button><button class="winchip target hidden" id="targetChip"></button></div>
+    <div class="winrow" id="winRow"><button class="winchip" id="winChip"></button><button class="winchip sel hidden" id="selChip"></button><button class="winchip target hidden" id="targetChip"></button></div>
     <textarea id="input" rows="1" placeholder="Ask PL/Pilot, / for commands, @ to attach"></textarea>
     <div class="inputbar">
       <button class="mode" id="btnMode" title="Agent: works on the task and makes changes (with your approval). Plan: only investigates and proposes a plan."></button>
@@ -482,6 +507,8 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
     <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Sub-task Model</div><div class="s-desc">Model for helper agents (run_subtask), e.g. a smaller, faster model of your server. Empty = the main model.</div><input id="SubtaskModel" list="models"></div>
     <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Max Query Rows</div><input id="MaxQueryRows" type="number" min="1"></div>
     <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Confirm Slow Queries (s)</div><div class="s-desc">Before a query of the agent runs, Oracle estimates its runtime (the query is not executed for that). At or above this many seconds you are asked first, because a running statement cannot be stopped. 0 = never ask.</div><input id="ConfirmSlowQuerySeconds" type="number" min="0"></div>
+    <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Tool Timeout (s)</div><div class="s-desc">How long the agent waits for one tool call – a query, a statement, a compile, a search, a helper – when it does not choose a timeout itself. For calls that can take long it sets one per call from the runtime it expects. Waiting for your approval does not count. After a timeout the agent stops waiting; a database statement keeps running in the agent's session until Oracle finishes it (a plug-in cannot interrupt it).</div><input id="ToolTimeoutSeconds" type="number" min="10"></div>
+    <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Longest Tool Timeout (s)</div><div class="s-desc">The longest timeout the agent may choose for one tool call.</div><input id="MaxToolTimeoutSeconds" type="number" min="10"></div>
     <div class="setting check"><div class="s-title"><span class="s-cat">Agent: </span>Compiler Warnings</div><label><input type="checkbox" id="CompilerWarnings"><span class="s-desc">When the agent compiles PL/SQL, the Oracle compiler warnings (PLSQL_WARNINGS) are turned on and reported to it. The unit keeps this setting; warnings your settings treat as errors stay errors.</span></label></div>
     <div class="setting check"><div class="s-title"><span class="s-cat">Agent: </span>Suggest Objects After @</div><label><input type="checkbox" id="MentionSuggestions"><span class="s-desc">Typing @ in the input box looks up matching database objects (two small queries each time you pause typing). Off: no database queries while you type; @NAME still attaches the object when you send the message.</span></label></div>
 
@@ -490,7 +517,7 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
     <div class="setting"><div class="s-title"><span class="s-cat">Memory: </span>Keep Entries (days)</div><div class="s-desc">Entries that were not saved or updated for this many days are deleted. 0 = keep until deleted.</div><input id="MemoryRetentionDays" type="number" min="0" max="3650"></div>
     <div class="setting"><div class="s-title"><span class="s-cat">Memory: </span>Saved Entries</div>
       <div id="memoryInfo" class="s-desc"></div>
-      <div id="memoryList"></div>
+      <details id="memoryBox" class="memorybox"><summary id="memorySummary"></summary><div id="memoryList"></div></details>
       <div class="row" style="align-items:center;margin-top:6px"><button id="btnDeleteMemories">Delete All Memories</button><span id="memoryResult" class="small"></span></div></div>
 
     <h4>External Tools (MCP)</h4>
@@ -608,7 +635,7 @@ const DE = {
   'Click to edit (takes it out of the queue)': 'Klicken zum Bearbeiten (nimmt sie aus der Warteschlange)', 'Remove from the queue': 'Aus der Warteschlange entfernen',
   'runs when the request has finished': 'läuft, wenn die Anfrage fertig ist', 'during the run': 'während der Arbeit',
   'Sent while the agent was working: it read the message after its step and went on with it': 'Gesendet, während der Agent arbeitete: Er hat die Nachricht nach seinem Schritt gelesen und damit weitergearbeitet',
-  'Waiting for the model': 'Warten auf das Modell', 'Thinking': 'Denkt nach', 'Writing': 'Schreibt', 'Waiting for your approval': 'Wartet auf Ihre Zustimmung',
+  'Waiting for the model': 'Warten auf das Modell', 'Thinking': 'Denkt nach', 'Writing': 'Schreibt', 'Writing the answer': 'Schreibt die Antwort', 'Lines {0}–{1} selected': 'Zeilen {0}–{1} markiert', 'Line {0} selected': 'Zeile {0} markiert', '1 line selected': '1 Zeile markiert', '{0} lines selected': '{0} Zeilen markiert', 'Left out: the selection is not sent. Click to send it with your next message.': 'Weggelassen: Die Auswahl wird nicht gesendet. Klicken, um sie mit Ihrer nächsten Nachricht zu senden.', 'The selected text goes with your next message. Click to leave it out.': 'Der markierte Text wird mit Ihrer nächsten Nachricht gesendet. Klicken, um ihn wegzulassen.', 'Changed file – not open in PL/SQL Developer': 'Geänderte Datei – nicht in PL/SQL Developer geöffnet', 'Changed files – not open in PL/SQL Developer': 'Geänderte Dateien – nicht in PL/SQL Developer geöffnet', 'new': 'neu', 'Open': 'Öffnen', 'Opened': 'Geöffnet', 'Open in PL/SQL Developer': 'In PL/SQL Developer öffnen', 'Open all': 'Alle öffnen', 'Preparing {0}': 'Bereitet {0} vor', '{0} characters': '{0} Zeichen', 'Waiting for your approval': 'Wartet auf Ihre Zustimmung',
   'Working': 'Arbeitet', 'tokens': 'Tokens', 'Changes: {0}': 'Änderungen: {0}', 'Objects that also have local files are changed here (your choice in this chat). Click to be asked again.': 'Objekte, die es auch als lokale Dateien gibt, werden hier geändert (Ihre Wahl in diesem Chat). Klicken, um erneut gefragt zu werden.', 'Waiting for your answer': 'Wartet auf Ihre Antwort', 'Other answer…': 'Andere Antwort…', 'Answer: {0}': 'Antwort: {0}', 'step {0}': 'Schritt {0}', 'Esc to stop': 'Esc zum Stoppen',
   'Worked {0}': 'Gearbeitet: {0}', '1 model turn': '1 Modell-Durchlauf', '{0} model turns': '{0} Modell-Durchläufe', '1 tool call': '1 Tool-Aufruf', '{0} tool calls': '{0} Tool-Aufrufe',
   'Excluded from the chat: the agent ignores this window and does not read or change it. Click to include it again.':
@@ -653,7 +680,7 @@ const DE = {
     'Soll der Agent auf der geschützten Verbindung {0} für diese Sitzung Änderungen vornehmen dürfen?\n\nJede Änderung braucht weiterhin Ihre Zustimmung.',
   // saved chats
   'No matching chats': 'Keine passenden Chats', 'No saved chats yet. Chats are saved automatically after each answer.': 'Noch keine gespeicherten Chats. Chats werden nach jeder Antwort automatisch gespeichert.',
-  'current': 'aktuell', 'no connection': 'keine Verbindung', '{0} message(s)': '{0} Nachricht(en)', 'Delete': 'Löschen', 'Delete this chat?\n{0}': 'Diesen Chat löschen?\n{0}',
+  'current': 'aktuell', 'no connection': 'keine Verbindung', '{0} message(s)': '{0} Nachricht(en)', 'Delete': 'Löschen', 'Delete this chat?\n{0}': 'Diesen Chat löschen?\n{0}', 'Delete this chat? The running request is stopped.\n{0}': 'Diesen Chat löschen? Die laufende Anfrage wird gestoppt.\n{0}',
   'Stop the agent first.': 'Bitte zuerst den Agent stoppen.', 'Stop the running request and start a new chat?': 'Laufende Anfrage stoppen und einen neuen Chat beginnen?',
   // settings
   'LLM Server': 'LLM-Server', 'Server:': 'Server:', 'Base URL': 'Basis-URL', 'OpenAI compatible endpoint, e.g. http://llm-server:8000/v1': 'OpenAI-kompatibler Endpunkt, z. B. http://llm-server:8000/v1',
@@ -711,6 +738,10 @@ const DE = {
   'Confirm Slow Queries (s)': 'Langsame Abfragen bestätigen (s)',
   'Before a query of the agent runs, Oracle estimates its runtime (the query is not executed for that). At or above this many seconds you are asked first, because a running statement cannot be stopped. 0 = never ask.':
     'Bevor eine Abfrage des Agenten läuft, schätzt Oracle ihre Laufzeit (die Abfrage wird dafür nicht ausgeführt). Ab so vielen Sekunden werden Sie vorher gefragt, weil eine laufende Anweisung nicht abgebrochen werden kann. 0 = nie fragen.',
+  'Tool Timeout (s)': 'Zeitlimit für Werkzeuge (s)', 'Longest Tool Timeout (s)': 'Längstes Zeitlimit für Werkzeuge (s)',
+  'How long the agent waits for one tool call – a query, a statement, a compile, a search, a helper – when it does not choose a timeout itself. For calls that can take long it sets one per call from the runtime it expects. Waiting for your approval does not count. After a timeout the agent stops waiting; a database statement keeps running in the agent\'s session until Oracle finishes it (a plug-in cannot interrupt it).':
+    'Wie lange der Agent auf einen Werkzeugaufruf wartet – eine Abfrage, eine Anweisung, ein Kompilieren, eine Suche, einen Helfer –, wenn er selbst kein Zeitlimit wählt. Für Aufrufe, die lange dauern können, setzt er es pro Aufruf aus der erwarteten Laufzeit. Das Warten auf Ihre Freigabe zählt nicht mit. Nach Ablauf wartet der Agent nicht mehr; eine Datenbankanweisung läuft in der Sitzung des Agenten weiter, bis Oracle sie beendet (ein Plug-in kann sie nicht abbrechen).',
+  'The longest timeout the agent may choose for one tool call.': 'Das längste Zeitlimit, das der Agent für einen Werkzeugaufruf wählen darf.',
   'Typing @ in the input box looks up matching database objects (two small queries each time you pause typing). Off: no database queries while you type; @NAME still attaches the object when you send the message.':
     'Beim Tippen von @ im Eingabefeld werden passende Datenbankobjekte gesucht (zwei kleine Abfragen bei jeder Tipp-Pause). Aus: keine Datenbankabfragen beim Tippen; @NAME hängt das Objekt beim Senden trotzdem an.',
   'Safety': 'Sicherheit', 'Safety:': 'Sicherheit:', 'Protected Connections': 'Geschützte Verbindungen',
@@ -768,6 +799,7 @@ const DE = {
   'Workflow': 'Arbeitsweise', 'Environment': 'Umgebung', 'Technique': 'Technik',
   '{0} entries, {1} of {2} characters. File: {3}': '{0} Einträge, {1} von {2} Zeichen. Datei: {3}',
   'No entries yet. The agent saves what it learns; you can also ask it to remember something.': 'Noch keine Einträge. Der Agent speichert, was er lernt; Sie können ihn auch bitten, sich etwas zu merken.',
+  'Show 1 entry': '1 Eintrag anzeigen', 'Show {0} entries': '{0} Einträge anzeigen',
   'Delete everything the agent remembers? This cannot be undone.': 'Alles löschen, was sich der Agent gemerkt hat? Das lässt sich nicht rückgängig machen.',
   'Separate Session': 'Eigene Sitzung', 'Use a separate database session for the agent, so it does not touch your transaction.': 'Eine eigene Datenbanksitzung für den Agent verwenden, damit er Ihre Transaktion nicht berührt.',
   'Auto Approve Editor Edits': 'Editor-Änderungen automatisch zulassen', 'Apply editor edits without asking.': 'Editor-Änderungen ohne Rückfrage übernehmen.',
@@ -849,7 +881,7 @@ function t(en, ...args) {
 const tr = t; // alias for places where 't' is used as a variable name
 /** Translates the static texts, placeholders and tooltips outside the chat messages. */
 function applyI18n() {
-  const skip = '#messages, #chatList, #popup, #tasks, #queue, #memoryList, #memoryInfo, #memoryResult, #txn, #ctx, #modelLabel, #meter, #hint, #guard, #btnMode, #promptState, #rulesInfo, #testResult, #ctxDetect, #edInfo, #edTitle, #mcpList, #mcpError, #mcpTeamInfo, #skillsList, #skillsInfo, #shareResult, #teamInfo, script, style';
+  const skip = '#messages, #chatList, #popup, #tasks, #queue, #memoryList, #memorySummary, #memoryInfo, #memoryResult, #txn, #ctx, #modelLabel, #meter, #hint, #guard, #btnMode, #promptState, #rulesInfo, #testResult, #ctxDetect, #edInfo, #edTitle, #mcpList, #mcpError, #mcpTeamInfo, #skillsList, #skillsInfo, #shareResult, #teamInfo, script, style';
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT,
     { acceptNode: n => n.parentElement && !n.parentElement.closest(skip) && n.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
   const nodes = [];
@@ -1051,7 +1083,41 @@ function subtaskStep(m) {
 
 // ---------------------------------------------------------------- active window chip
 let winState = null, targetState = null;
-function showWinRow() { $('winRow').className = 'winrow' + (winState || targetState ? ' show' : ''); }
+function showWinRow() { $('winRow').className = 'winrow' + (winState || targetState || selShown() ? ' show' : ''); }
+
+// ---------------------------------------------------------------- text selected in the editor
+// The host reports the selection of the active editor window; the chip "Lines 12–30 selected" says it goes with the next
+// message (click: leave it out). After sending, the chip hides until the selection changes.
+let selState = null; // { key, start, end, lines, window, dropped, sent }
+function selShown() { return !!selState && !selState.sent && !(winState && winState.excluded); }
+function selLabel(s) {
+  return s.start > 0 ? (s.end > s.start ? t('Lines {0}–{1} selected', s.start, s.end) : t('Line {0} selected', s.start))
+    : (s.lines === 1 ? t('1 line selected') : t('{0} lines selected', s.lines));
+}
+function setSelection(s) {
+  const same = s && selState && selState.key === s.key;
+  selState = s ? Object.assign({}, s, { dropped: same && selState.dropped, sent: same && selState.sent }) : null;
+  renderSelChip();
+}
+function renderSelChip() {
+  const chip = $('selChip');
+  if (!selShown()) { chip.className = 'winchip sel hidden'; chip.innerHTML = ''; showWinRow(); return; }
+  chip.className = 'winchip sel' + (selState.dropped ? ' excluded' : '');
+  chip.innerHTML = icon('braces') + '<span class="wl">' + esc(selLabel(selState)) + '</span>';
+  chip.title = (selState.dropped
+    ? t('Left out: the selection is not sent. Click to send it with your next message.')
+    : t('The selected text goes with your next message. Click to leave it out.')) + '\n' + (selState.window || '');
+  showWinRow();
+}
+$('selChip').onclick = () => { if (!selState) return; selState.dropped = !selState.dropped; renderSelChip(); inputEl.focus(); };
+/** The selection goes with a message being sent now (and the chip hides until the selection changes). */
+function takeSelection() {
+  if (!selShown() || selState.dropped) return null;
+  const s = selState;
+  s.sent = true;
+  renderSelChip();
+  return s;
+}
 /** The user's choice where changes of objects with local files go (null: not asked yet in this chat); click to be asked again. */
 function setTarget(text) {
   targetState = text || null;
@@ -1065,7 +1131,7 @@ $('targetChip').onclick = () => { setTarget(null); send({ type: 'change_target_r
 function setWindow(w) {
   winState = w || null;
   const chip = $('winChip');
-  showWinRow();
+  renderSelChip(); // the selection of an excluded window is not sent (also shows the row)
   if (!w) { chip.className = 'winchip hidden'; chip.innerHTML = ''; return; }
   chip.className = 'winchip' + (w.excluded ? ' excluded' : '');
   chip.innerHTML = icon(w.excluded ? 'eyeoff' : 'eye') + '<span class="wl">' + esc(w.label) + '</span>';
@@ -1078,6 +1144,7 @@ $('winChip').onclick = () => {
   if (!winState) return;
   winState.excluded = !winState.excluded;
   setWindow(winState);
+  renderSelChip(); // an excluded window's selection is not sent
   send({ type: 'window_exclude', key: winState.key, excluded: winState.excluded });
 };
 
@@ -1116,23 +1183,65 @@ function showRun() {
   const now = Date.now();
   const label = run.act === 'model' ? t('Waiting for the model')
     : run.act === 'think' ? t('Thinking')
-    : run.act === 'write' ? t('Writing')
+    : run.act === 'write' ? t('Writing the answer')
+    : run.act === 'prepare' ? run.detail
     : run.act === 'tool' ? run.detail
     : run.act === 'approval' ? t('Waiting for your approval')
     : run.act === 'question' ? t('Waiting for your answer')
     : t('Working');
   const tokens = run.chars > 0 ? ' · ~' + fmtTokens(Math.round(run.chars / 3.5)) + ' ' + t('tokens') : '';
-  const detail = run.act === 'think' ? run.thought : run.act === 'tool' ? run.sub : '';
+  const detail = run.act === 'think' ? run.thought : run.act === 'tool' || run.act === 'prepare' ? run.sub : '';
   // the elements are created once per request and only their texts change: re-creating the spinner on every
   // update (each streamed chunk, each second) restarted its animation, so it jumped instead of turning
   const hint = $('hint');
   if (!hint.querySelector('.spinner'))
-    hint.innerHTML = '<span class="spinner"></span><span class="act"></span><span class="thought"></span><span class="totals"></span>';
-  setText(hint.querySelector('.act'), label + ' (' + fmtSecs(now - run.actStart) + ')');
+    hint.innerHTML = '<span class="spinner"></span><span class="act"></span><span class="atime"></span><span class="thought"></span><span class="totals"></span><span class="esc"></span>';
+  setText(hint.querySelector('.act'), label);
+  setText(hint.querySelector('.atime'), '(' + fmtSecs(now - run.actStart) + ')');
   setText(hint.querySelector('.thought'), detail || '');
-  setText(hint.querySelector('.totals'), t('step {0}', run.steps) + ' · ' + fmtSecs(now - run.start) + tokens + ' · ' + t('Esc to stop'));
+  setText(hint.querySelector('.totals'), t('step {0}', run.steps) + ' · ' + fmtSecs(now - run.start) + tokens);
+  setText(hint.querySelector('.esc'), '· ' + t('Esc to stop'));
+  // the whole text as a tooltip: label and detail may be cut in a narrow window
+  const full = label + (detail ? ' – ' + detail : '');
+  if (hint.title !== full) hint.title = full;
+}
+/** Files the request created or changed that are not open in PL/SQL Developer: a list with Open buttons. */
+function filesChanged(m) {
+  const items = m.items || [];
+  if (!items.length) return;
+  const card = el('div', 'filesum');
+  card.appendChild(el('div', 'fhead', icon('newfile') + '<span>' + esc(t(items.length === 1 ? 'Changed file – not open in PL/SQL Developer' : 'Changed files – not open in PL/SQL Developer')) + '</span>'));
+  const openOne = (it, b) => { send({ type: 'open_file', path: it.path }); b.disabled = true; b.textContent = t('Opened'); };
+  const buttons = [];
+  items.forEach(it => {
+    const row = el('div', 'frow', '<span class="fpath" title="' + esc(it.path) + '">' + esc(it.label || it.path) + '</span>' +
+      (it.created ? '<span class="ftag">' + esc(t('new')) + '</span>' : ''));
+    const b = el('button', 'small', esc(t('Open')));
+    b.title = t('Open in PL/SQL Developer');
+    b.onclick = () => openOne(it, b);
+    buttons.push([it, b]);
+    row.appendChild(b);
+    card.appendChild(row);
+  });
+  if (items.length > 1) {
+    const all = el('button', 'small', esc(t('Open all')));
+    all.style.marginTop = '4px';
+    all.onclick = () => { buttons.forEach(([it, b]) => { if (!b.disabled) openOne(it, b); }); all.disabled = true; };
+    card.appendChild(all);
+  }
+  append(card);
 }
 function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
+/** The model writes the arguments of a tool call: where to (a file, window, object) and how much so far. */
+function runWriting(m) {
+  if (!run) return;
+  runAct('prepare', m.target ? t('Writing') + ' → ' + m.target : t('Preparing {0}', String(m.name || '').replace('__', ' › ')));
+  run.sub = (m.target ? String(m.name || '').replace('__', ' › ') + ' · ' : '') + fmtChars(m.chars || 0);
+  showRun();
+}
+function fmtChars(n) {
+  return n < 1000 ? t('{0} characters', n) : (n / 1024).toFixed(n < 10240 ? 1 : 0).replace('.', lang === 'de' ? ',' : '.') + ' KB';
+}
 function startRun() {
   run = { start: Date.now(), act: 'model', actStart: Date.now(), detail: '', sub: '', steps: 0, tools: 0, chars: 0, thought: '', thoughtBuf: '' };
   clearInterval(runTimer);
@@ -1514,7 +1623,8 @@ function finishApproval(id, text, ok) {
 const questions = {};
 function question(m) {
   const card = el('div', 'approval question');
-  card.innerHTML = '<div class="ahead">' + icon('info') + '<span>' + esc(m.question || '') + '</span></div>' +
+  // Markdown: a question with line breaks or a list ("1. … 2. …") stays readable
+  card.innerHTML = '<div class="ahead">' + icon('info') + '<div class="qtext content">' + md(String(m.question || '')) + '</div></div>' +
     '<div class="aactions">' + (m.options || []).map((o, i) => '<button data-i="' + i + '">' + esc(o) + '</button>').join('') +
     '<input placeholder="' + esc(t('Other answer…')) + '"></div>';
   const input = card.querySelector('input');
@@ -1595,7 +1705,7 @@ function setBusy(b) {
   updatePlaceholder();
   const hint = $('hint');
   hint.className = 'hint' + (b ? ' busy' : '');
-  if (b && !replaying) startRun(); else { endRun(); hint.innerHTML = ''; }
+  if (b && !replaying) startRun(); else { endRun(); hint.innerHTML = ''; hint.title = ''; }
   if (b) removeEndbar(); else { showEndbar(); inputEl.focus(); }
   renderTxn();
 }
@@ -1774,7 +1884,7 @@ function submit() {
   // sends the queue); it shows up in the chat when the agent reads it
   if (busy) { send({ type: 'send', text, mode, queued: true }); return; }
   addUser(text, mode);
-  send({ type: 'send', text, mode });
+  send({ type: 'send', text, mode, selection: !!takeSelection() });
 }
 $('btnSend').onclick = () => { if (busy) send({ type: 'stop' }); else submit(); };
 $('btnQueue').onclick = () => { submit(); inputEl.focus(); };
@@ -1799,7 +1909,13 @@ function renderChats() {
       (c.id === chatCurrent ? '<span class="cur">' + t('current') + '</span>' : '') + '<button class="icon" title="' + t('Delete') + '">' + icon('trash') + '</button>');
     d.dataset.id = c.id;
     d.onclick = () => openChat(c.id);
-    d.querySelector('button').onclick = ev => { ev.stopPropagation(); if (confirm(t('Delete this chat?\n{0}', c.title))) send({ type: 'delete_chat', id: c.id }); };
+    d.querySelector('button').onclick = ev => {
+      ev.stopPropagation();
+      // the open chat is closed as well (the host clears the view); a running request is stopped
+      const open = c.id === chatCurrent;
+      if (!confirm(t(open && busy ? 'Delete this chat? The running request is stopped.\n{0}' : 'Delete this chat?\n{0}', c.title))) return;
+      send({ type: 'delete_chat', id: c.id });
+    };
     list.appendChild(d);
   });
 }
@@ -1843,7 +1959,7 @@ const FIELDS = ['BaseUrl', 'ApiKey', 'Model', 'Temperature', 'MaxTokens', 'Conte
   'ScaleWithContextWindow', 'MaxToolOutputChars', 'ContextBudgetChars', 'ExploreMaxChars', 'RequestTimeoutSeconds', 'ExtraBodyJson',
   'UseSystemProxy', 'TrustedCertificates', 'RequestUsage', 'WorkspaceDir', 'ExtraInstructions', 'CompanyRulesPath', 'CompanyRulesEnabled', 'SkillsEnabled', 'SkillsPath', 'SkillsWindowsLogin',
   'McpConfigPath', 'CustomCommands', 'MaxSteps', 'AutoContinue', 'MaxAutoContinues', 'SubtaskMaxSteps', 'SubtaskModel',
-  'MaxQueryRows', 'ConfirmSlowQuerySeconds', 'CompilerWarnings', 'MentionSuggestions', 'ProtectedConnections', 'BackupBeforeChanges',
+  'MaxQueryRows', 'ConfirmSlowQuerySeconds', 'ToolTimeoutSeconds', 'MaxToolTimeoutSeconds', 'CompilerWarnings', 'MentionSuggestions', 'ProtectedConnections', 'BackupBeforeChanges',
   'SaveChatHistory', 'ChatHistoryContent', 'ChatRetentionDays', 'BackupRetentionDays', 'LogRetentionDays', 'MemoryEnabled', 'MemoryRetentionDays',
   'ReadOnlyMode', 'SeparateSession', 'UseDbaViews', 'DisableParallel', 'AutoApproveEditorEdits', 'AutoApproveSql', 'AutoApproveFileWrites', 'DevTools', 'Theme', 'Language'];
 let settingsBase = {};
@@ -1969,6 +2085,9 @@ function renderMemories(m) {
     ? t('{0} entries, {1} of {2} characters. File: {3}', items.length, num(m.chars), num(m.max), m.file)
     : t('No entries yet. The agent saves what it learns; you can also ask it to remember something.');
   $('memoryResult').textContent = m.info || '';
+  // collapsed unless the user opened it (the state is kept while entries are deleted one by one)
+  $('memoryBox').classList.toggle('hidden', !items.length);
+  $('memorySummary').innerHTML = icon('chev', 'chev') + '<span>' + esc(items.length === 1 ? t('Show 1 entry') : t('Show {0} entries', items.length)) + '</span>';
   const box = $('memoryList');
   box.innerHTML = '';
   items.forEach(it => {
@@ -2297,6 +2416,9 @@ function onHost(m) {
       break;
     }
     case 'tool_start': toolStart(m); break;
+    case 'tool_writing': runWriting(m); break;
+    case 'files_changed': filesChanged(m); break;
+    case 'selection': setSelection(m.sel || null); break;
     case 'tool_end': toolEnd(m); break;
     case 'approval': approval(m); break;
     case 'approval_done': finishApproval(m.id, m.text, m.ok); break;

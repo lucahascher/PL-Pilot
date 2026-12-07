@@ -35,6 +35,12 @@ namespace PlsqlDevAgent.Ide
 
         /// <summary>Activates the editor window whose text equals <paramref name="text"/> (line ends ignored); false if there is none.</summary>
         bool ActivateEditorWithText(string text);
+
+        /// <summary>File names of all open windows that show a file (to tell which files the agent changed are not open).</summary>
+        List<string> GetOpenFiles();
+
+        /// <summary>The text selected in the active editor window and its lines; null if nothing is selected.</summary>
+        EditorSelection GetSelection();
         bool ObjectAction(string action, string objectType, string owner, string name);
         bool OpenFile(string path);
         string GetObjectSource(string objectType, string owner, string name);
@@ -234,6 +240,18 @@ namespace PlsqlDevAgent.Ide
         public bool IsSameControl(IdeContext c) => c != null && EditorHandle != 0 && c.EditorHandle == EditorHandle;
 
         public override string ToString() => Name;
+    }
+
+    /// <summary>Text selected in the active editor window (shown above the chat input, sent with the next message).</summary>
+    public sealed class EditorSelection
+    {
+        public string Text;
+        /// <summary>First and last line of the selection (1-based); 0 if they could not be located.</summary>
+        public int StartLine, EndLine;
+        /// <summary>The window: <see cref="IdeContext.WindowKey"/> and names for the model and the user.</summary>
+        public string WindowKey, WindowName, WindowNameUi;
+
+        public int LineCount => StartLine > 0 && EndLine >= StartLine ? EndLine - StartLine + 1 : Text.Replace("\r\n", "\n").TrimEnd('\n').Split('\n').Length;
     }
 
     public sealed class QueryResult

@@ -171,12 +171,21 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
   the request has finished and then runs as a request of its own.
 - **Memory across chats:** the agent remembers what makes your daily work faster — how you work, facts about your
   environment (which schema holds what, how you deploy and test) and techniques it worked out with effort — in one
-  memory for all chats and projects on this PC. It saves entries with `save_memory`, usually at the end of a task,
-  and keeps the memory tidy: one topic per entry, a new entry on a known topic replaces the old one (saving a similar
+  memory for all chats and projects on this PC. It saves entries with `save_memory` on its own — right away when you
+  correct it or say how you want things done, and at the end of a larger task — and keeps the memory tidy: one topic per entry, a new entry on a known topic replaces the old one (saving a similar
   entry makes it merge them), outdated entries are removed, and a full memory (8,000 characters) takes nothing new
   until it has been consolidated. Say "remember …" or "forget …" to control it yourself. The entries go into the
   system prompt as notes, not instructions; helper agents see them too. *Settings → Memory* lists and deletes them
   and switches the memory off.
+- **Selection in the editor:** select lines in the active editor and *Lines 12–30 selected* appears above the input;
+  the selected text goes with your next message (click the chip to leave it out).
+- **Timeouts the agent chooses:** long-running calls (queries, statements, compiles, large searches, unit tests,
+  helpers) take a `timeout_seconds` the agent sets from the runtime it expects; otherwise *Settings → Agent → Tool
+  Timeout* applies. Waiting for your approval does not count, and a query Oracle estimates longer than its timeout is
+  not started.
+- **Where it writes:** while the model writes a tool call, the status line shows its target (file, editor window,
+  object, statement) and the size so far; files the agent created or changed that are not open in PL/SQL Developer
+  are listed at the end of its answer with *Open*.
 - **Agent / Plan mode:** in *Plan* mode the agent only investigates and proposes a plan; *Execute plan*
   then carries it out.
 - **Working method:** the fixed rules (also with your own base prompt) make the agent work toward a defined result in

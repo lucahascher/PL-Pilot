@@ -60,6 +60,46 @@ namespace PlsqlDevAgent.Util
             throw new InvalidOperationException(L.T("The selected text could not be located in the editor (block selections are not supported)."));
         }
 
+        /// <summary>
+        /// First and last line (1-based) of the selected text in the editor text; the occurrence nearest to the cursor (which is
+        /// at the start or end of a selection) when it occurs more than once. False (lines 0) if it cannot be found, e.g. a
+        /// block selection.
+        /// </summary>
+        public static bool LocateSelection(string text, string selection, int line, int column, out int startLine, out int endLine)
+        {
+            startLine = endLine = 0;
+            text = text ?? "";
+            if (string.IsNullOrEmpty(selection)) return false;
+            var candidates = new List<string> { selection };
+            if (!selection.Contains("\r\n") && selection.Contains("\n")) candidates.Add(selection.Replace("\n", "\r\n"));
+            if (selection.Contains("\r\n")) candidates.Add(selection.Replace("\r\n", "\n"));
+            int cursor = OffsetOf(text, line, column);
+            foreach (var sel in candidates)
+            {
+                int best = -1, bestDistance = int.MaxValue;
+                for (int p = text.IndexOf(sel, StringComparison.Ordinal); p >= 0; p = text.IndexOf(sel, p + 1, StringComparison.Ordinal))
+                {
+                    int distance = Math.Min(Math.Abs(p - cursor), Math.Abs(p + sel.Length - cursor));
+                    if (distance < bestDistance) { best = p; bestDistance = distance; }
+                }
+                if (best < 0) continue;
+                // the last selected character that is not a line end: a selection of whole lines ends after the line feed
+                int last = best + sel.Length - 1;
+                while (last > best && (text[last] == '\n' || text[last] == '\r')) last--;
+                startLine = LineOf(text, best);
+                endLine = LineOf(text, last);
+                return true;
+            }
+            return false;
+        }
+
+        private static int LineOf(string text, int offset)
+        {
+            int line = 1;
+            for (int i = 0; i < offset && i < text.Length; i++) if (text[i] == '\n') line++;
+            return line;
+        }
+
         private static string MatchLineEndings(string editor, string insert)
         {
             insert = (insert ?? "").Replace("\r\n", "\n");

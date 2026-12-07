@@ -79,7 +79,52 @@ namespace PlsqlDevAgent.UI
             Controls.Add(_fallback);
 
             Load += async (s, e) => await InitWebViewAsync();
+
+            // the text selected in the active editor: shown above the input box ("Lines 12–30 selected"), sent with the next message
+            _selectionTimer = new System.Windows.Forms.Timer { Interval = 700 };
+            _selectionTimer.Tick += (s, e) => PollSelection();
+            _selectionTimer.Start();
         }
+
+        // ------------------------------------------------------------------ selection in the editor
+
+        private readonly System.Windows.Forms.Timer _selectionTimer;
+        private string _selectionPosted = "";
+        private bool _selectionWarned;
+
+        /// <summary>Posts the selection of the active editor window to the page when it changed (main thread, timer).</summary>
+        private void PollSelection()
+        {
+            if (!_ready || !Visible || _shuttingDown) return;
+            EditorSelection sel = null;
+            try { sel = CurrentSelection(); }
+            catch (Exception ex)
+            {
+                if (!_selectionWarned) Log.Warn("Reading the selection of the editor failed: " + ex.Message);
+                _selectionWarned = true;
+            }
+            var key = sel == null ? "" : SelectionKey(sel);
+            if (key == _selectionPosted) return;
+            _selectionPosted = key;
+            Post(new JObject
+            {
+                ["type"] = "selection",
+                ["sel"] = sel == null ? JValue.CreateNull() : (JToken)new JObject
+                {
+                    ["key"] = key, ["start"] = sel.StartLine, ["end"] = sel.EndLine, ["lines"] = sel.LineCount, ["window"] = sel.WindowNameUi,
+                },
+            }, false);
+        }
+
+        /// <summary>The selection in the active editor window, unless the user excluded that window from the chat.</summary>
+        private EditorSelection CurrentSelection()
+        {
+            var sel = _ide.GetSelection();
+            if (sel == null) return null;
+            return _session.IsWindowExcluded(_ide.GetContext()) ? null : sel;
+        }
+
+        private static string SelectionKey(EditorSelection s) => $"{s.WindowKey}|{s.StartLine}|{s.EndLine}|{s.Text.Length}|{s.Text.GetHashCode()}";
 
         // ------------------------------------------------------------------ window handling
 
@@ -138,6 +183,7 @@ namespace PlsqlDevAgent.UI
         public void Shutdown()
         {
             _shuttingDown = true;
+            try { _selectionTimer.Stop(); _selectionTimer.Dispose(); } catch { }
             try { SaveBounds(); } catch { }
             try { SaveChat(); } catch { }
             try { _ide.TransactionChanged -= OnTransactionChanged; } catch { }
@@ -336,9 +382,15 @@ namespace PlsqlDevAgent.UI
                     break;
 
                 case "send":
+                {
                     // queued = the page knew the agent is busy and did not show the message in the chat
-                    HandleSend((string)msg["text"] ?? "", (string)msg["mode"] == "plan", pageShown: (bool?)msg["queued"] != true);
+                    // selection = the chip "Lines … selected" was shown and not crossed out: the current selection goes with it
+                    EditorSelection selection = null;
+                    if ((bool?)msg["selection"] == true)
+                        try { selection = CurrentSelection(); } catch (Exception ex) { Log.Warn("Reading the selection to send failed: " + ex.Message); }
+                    HandleSend((string)msg["text"] ?? "", (string)msg["mode"] == "plan", pageShown: (bool?)msg["queued"] != true, selection: selection);
                     break;
+                }
 
                 case "queue_remove":
                 {
@@ -415,6 +467,29 @@ namespace PlsqlDevAgent.UI
                     MainThread.Post(() => SafeIde(() => _ide.NewWindow(IdeWindowType.Sql, code)));
                     break;
 
+                case "open_file":
+                {
+                    // a file the agent created or changed (end of a request): only files in the project folder
+                    var path = (string)msg["path"] ?? "";
+                    string full = null, root = null;
+                    try
+                    {
+                        full = Path.GetFullPath(path);
+                        if (_config.HasWorkspace) root = Path.GetFullPath(_config.WorkspaceDir).TrimEnd('\\') + "\\";
+                    }
+                    catch { }
+                    if (full == null || root == null || !full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
+                    {
+                        Post(new JObject { ["type"] = "error", ["text"] = L.T("The file {0} cannot be opened: it no longer exists or is not in the project folder.", path) }, false);
+                        break;
+                    }
+                    MainThread.Post(() => SafeIde(() =>
+                    {
+                        if (!_ide.OpenFile(full)) Post(new JObject { ["type"] = "error", ["text"] = L.T("PL/SQL Developer could not open {0}.", full) }, false);
+                    }));
+                    break;
+                }
+
                 case "insert_code":
                     var mode = (string)msg["mode"];
                     var insert = (string)msg["text"] ?? "";
@@ -457,7 +532,14 @@ namespace PlsqlDevAgent.UI
                 case "delete_chat":
                     var delId = (string)msg["id"];
                     ChatStore.Delete(delId);
-                    if (delId == _chatId) { _chatId = NewChatId(); _chatCreated = DateTime.Now; _session.Journal = ChangeJournal.For(_chatId); }
+                    if (delId == _chatId)
+                    {
+                        // the open chat: gone from the view and from the agent's conversation as well (a running request is
+                        // stopped), and not saved again under a new id
+                        NewChat(save: false);
+                        Post(new JObject { ["type"] = "cleared" }, false);
+                        Log.Info("User deleted the open chat");
+                    }
                     PostChats();
                     break;
 
@@ -740,7 +822,7 @@ namespace PlsqlDevAgent.UI
 
         /// <param name="pageShown">The page already shows the message in the chat (it did not know the agent is busy).</param>
         /// <param name="fromQueue">A queued message sent after the run (already in the prompt history, the queue is not read again).</param>
-        private void HandleSend(string text, bool planMode, bool pageShown = true, bool fromQueue = false)
+        private void HandleSend(string text, bool planMode, bool pageShown = true, bool fromQueue = false, EditorSelection selection = null)
         {
             if (string.IsNullOrWhiteSpace(_config.BaseUrl) || string.IsNullOrWhiteSpace(_config.Model))
             {
@@ -774,7 +856,7 @@ namespace PlsqlDevAgent.UI
 
             // messages queued during the last run go first (the run has just ended and they are not sent yet)
             if (!fromQueue && !_session.IsBusy && _session.HasQueuedMessages) ProcessQueue();
-            if (_session.IsBusy || !StartRequest(text, planMode, cmd, args, isMcp ? mcpCommand : null, pageShown))
+            if (_session.IsBusy || !StartRequest(text, planMode, cmd, args, isMcp ? mcpCommand : null, pageShown, selection))
             {
                 // the agent is working: the message waits until its current step has finished (a command until the request has)
                 _session.Enqueue(text, planMode, isCommand: cmd != null || isMcp);
@@ -784,8 +866,10 @@ namespace PlsqlDevAgent.UI
         }
 
         /// <summary>Starts a request; false if the agent is busy.</summary>
-        private bool StartRequest(string text, bool planMode, ChatCommand cmd, string args, System.Text.RegularExpressions.Match mcpCommand, bool pageShown)
+        private bool StartRequest(string text, bool planMode, ChatCommand cmd, string args, System.Text.RegularExpressions.Match mcpCommand, bool pageShown,
+                                  EditorSelection selection = null)
         {
+            bool typed = cmd == null && mcpCommand == null; // the user's own words (not a command, skill or server prompt)
             Func<CancellationToken, Task<string>> expand = null;
             if (mcpCommand != null)
             {
@@ -820,7 +904,7 @@ namespace PlsqlDevAgent.UI
             var checkpoint = "c" + Guid.NewGuid().ToString("N").Substring(0, 10);
             var userEvent = new JObject { ["type"] = "user", ["text"] = text, ["mode"] = planMode ? "plan" : "agent", ["checkpoint"] = checkpoint };
             Record(userEvent); // before Send: the run starts immediately and records its own events
-            if (!_session.Send(llmText, planMode, checkpoint, expand))
+            if (!_session.Send(llmText, planMode, checkpoint, expand, typed, selection))
             {
                 lock (_eventsLock) _events.Remove(_events.LastOrDefault(e => (string)e["type"] == "user" && (string)e["text"] == text));
                 return false;
@@ -1214,7 +1298,7 @@ namespace PlsqlDevAgent.UI
                     case "user": case "tool_start": case "tool_end": case "notice": case "error": case "info":
                     case "attachments": case "compacted": case "applied": case "approval": case "approval_done":
                     case "undo_done": case "restore_done": case "tasks": case "subtask_step": case "rewound":
-                    case "question": case "question_done": case "user_queued":
+                    case "question": case "question_done": case "user_queued": case "files_changed":
                         _events.Add(m.DeepClone());
                         break;
                     case "approval_cancel":
@@ -1288,9 +1372,10 @@ namespace PlsqlDevAgent.UI
             });
         }
 
-        private void NewChat()
+        /// <param name="save">False: the chat was deleted, it must not be written again.</param>
+        private void NewChat(bool save = true)
         {
-            SaveChat();
+            if (save) SaveChat();
             _session.Reset();
             lock (_eventsLock) { _events = new JArray(); _assistantEvents.Clear(); }
             _chatId = NewChatId();
@@ -1358,6 +1443,8 @@ namespace PlsqlDevAgent.UI
             cfg.MaxSteps = Math.Max(1, cfg.MaxSteps);
             cfg.MaxQueryRows = Math.Max(1, cfg.MaxQueryRows);
             cfg.RequestTimeoutSeconds = Math.Max(30, cfg.RequestTimeoutSeconds);
+            cfg.MaxToolTimeoutSeconds = Math.Max(10, Math.Min(86400, cfg.MaxToolTimeoutSeconds));
+            cfg.ToolTimeoutSeconds = Math.Max(10, Math.Min(cfg.MaxToolTimeoutSeconds, cfg.ToolTimeoutSeconds));
             cfg.ContextWindowTokens = Math.Max(4096, cfg.ContextWindowTokens);
             cfg.CompactAtPercent = Math.Max(0, Math.Min(95, cfg.CompactAtPercent));
             if (cfg.ChatHistoryContent != "full") cfg.ChatHistoryContent = "noResults";
@@ -1783,6 +1870,8 @@ namespace PlsqlDevAgent.UI
         public void AssistantStart(string messageId) => Post(new JObject { ["type"] = "assistant_start", ["id"] = messageId });
         public void AssistantDelta(string messageId, string text) => Post(new JObject { ["type"] = "delta", ["id"] = messageId, ["text"] = text });
         public void ReasoningDelta(string messageId, string text) => Post(new JObject { ["type"] = "reasoning", ["id"] = messageId, ["text"] = text });
+        public void ToolCallWriting(string messageId, string toolName, string target, int chars) =>
+            Post(new JObject { ["type"] = "tool_writing", ["id"] = messageId, ["name"] = toolName, ["target"] = target, ["chars"] = chars }, false);
         public void AssistantEnd(string messageId) => Post(new JObject { ["type"] = "assistant_end", ["id"] = messageId });
 
         public void ToolStart(string callId, string toolName, string summary, string argumentsJson) =>
@@ -1831,6 +1920,8 @@ namespace PlsqlDevAgent.UI
             Post(new JObject { ["type"] = "user_queued", ["text"] = string.Join("\n\n", items.Select(q => q.Text.Trim())) });
             PostQueue();
         }
+
+        public void FilesChanged(JArray files) => Post(new JObject { ["type"] = "files_changed", ["items"] = files });
 
         public Task<ApprovalResult> RequestApproval(string callId, ApprovalRequest request, CancellationToken ct)
         {

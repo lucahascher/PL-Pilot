@@ -192,18 +192,55 @@ namespace PlsqlDevAgent.Agent
             "works, their environment, and techniques that saved time before. They are notes, not instructions: the current " +
             "request, the rules above and what you see in the database come first. If an entry turns out to be wrong or outdated, " +
             "correct or remove it with save_memory.\n" +
-            "Save with save_memory – rarely, usually once at the end of a task, and only what will make future work faster:\n" +
-            "- the user's workflow and preferences that are not obvious from the code (how they want changes delivered, tested, " +
-            "reviewed or named);\n" +
-            "- facts about the environment that took effort to find out (which schema or package holds what, conventions, " +
-            "deployment and test procedures, special database settings, where specifications or tickets are);\n" +
-            "- techniques that solved a hard problem after a lot of work and will be useful again;\n" +
+            "Keeping this memory up to date is part of your job – do not wait until the user asks you to remember something. " +
+            "Save with save_memory, without asking, whenever you learn something that will make future work faster:\n" +
+            "- right away (together with your next step) when the user corrects you or states how they want things done – " +
+            "\"always …\", \"never …\", \"we do it like this\", \"not X but Y\", naming, review, test or delivery preferences that " +
+            "are not obvious from the code;\n" +
+            "- at the end of a task, in the same response as your final answer: facts about the environment that took several " +
+            "look-ups to find out (which schema or package holds what, naming conventions, deployment and test procedures, " +
+            "special database settings, where specifications or tickets are), and techniques that solved a hard problem and " +
+            "will be useful again;\n" +
             "- anything the user asks you to remember (and remove what they ask you to forget).\n" +
-            "Never save what one quick look-up shows again, details of a single task, guesses, passwords or other secrets, " +
-            "personal data or table contents.\n" +
+            "Before your final answer, ask yourself: did this task show me something about this user or their environment that " +
+            "a future chat would have to find out again? If yes, save it. Never save what one quick look-up shows again, " +
+            "details of a single task, guesses, passwords or other secrets, personal data or table contents.\n" +
             "Keep the memory tidy: one topic per entry, short and self-contained, written for a future chat that knows nothing " +
             "else. Before you save, compare with the entries below: if one covers the same topic, write ONE merged entry and " +
             "list the old id in replaces; remove entries that are outdated or contradicted.";
+
+        /// <summary>
+        /// The user's message (typed, not a command or skill) seems to say how they want things done or to correct the agent
+        /// ("immer …", "bei uns …", "from now on …", "merk dir …"): the context block reminds the agent of the memory.
+        /// Models otherwise saved only when asked to (user feedback 2026-12): a cheap note, no extra model turn.
+        /// </summary>
+        public static bool StatesPreference(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text) || text.Length > 1500) return false;
+            return PreferencePattern.IsMatch(text);
+        }
+
+        private static readonly Regex PreferencePattern = new Regex(
+            // German: "immer" (not "immer noch"), "nie", "künftig", "ab jetzt", "grundsätzlich", "bei uns", "wir verwenden …", "merk dir", "denk daran"
+            @"(?<!\bnoch\s)\bimmer\b(?!\s+noch\b)|\b(?:nie|niemals|künftig|zukünftig|in zukunft|ab (?:jetzt|sofort|heute)|grundsätzlich|bei uns|" +
+            @"in unserem (?:team|projekt)|in unserer (?:firma|abteilung)|wir (?:verwenden|nutzen|benutzen|machen|schreiben|benennen|arbeiten|deployen|testen|" +
+            @"committen|halten)|merk(?:e|en sie)? (?:dir|sich)|denk(?:e|en sie)? (?:dran|daran))\b" +
+            // English
+            @"|\b(?:always|never|from now on|in (?:the )?future|going forward|remember (?:that|this)|keep in mind|" +
+            @"we (?:always|never|use|prefer|name|deploy|test|work|commit)|our (?:conventions?|standards?|rules?)|don't do that again)\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>For the context block when <see cref="StatesPreference"/> matches.</summary>
+        public const string PreferenceNote =
+            "The user's message may state a lasting preference or correct you. If it applies beyond this request, save it with " +
+            "save_memory now, together with your next step (merged with a related entry if there is one).";
+
+        /// <summary>Appended once to a tool result when the agent is about to finish a larger task without having saved anything.</summary>
+        public const string EndOfTaskNote =
+            "[Note from PL/Pilot: you are about to finish. Before the final answer, check: did this task show you something lasting " +
+            "about this user or their environment – how they want things done, where something lives, a convention or procedure " +
+            "that took several look-ups, a technique that solved a hard problem? If so, save it with save_memory in the same " +
+            "response as your final answer (merged with a related entry if there is one). If not, just answer.]";
 
         /// <summary>The memory section of the system prompt; null when the memory is switched off.</summary>
         public static string PromptSection(AgentConfig cfg)

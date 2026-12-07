@@ -21,6 +21,8 @@ namespace PlsqlDevAgent.Agent
         void AssistantStart(string messageId);
         void AssistantDelta(string messageId, string text);
         void ReasoningDelta(string messageId, string text);
+        /// <summary>The model is writing the arguments of a tool call: where it writes to (null: not known yet) and how many characters so far.</summary>
+        void ToolCallWriting(string messageId, string toolName, string target, int chars);
         void AssistantEnd(string messageId);
         void ToolStart(string callId, string toolName, string summary, string argumentsJson);
         void ToolEnd(string callId, bool ok, string result, JObject meta);
@@ -37,6 +39,8 @@ namespace PlsqlDevAgent.Agent
         void Busy(bool busy);
         /// <summary>Queued messages of the user were handed to the model in the running request (after a step).</summary>
         void QueuedDelivered(IReadOnlyList<QueuedMessage> items);
+        /// <summary>Files the request created or changed that are not open in the IDE ({path, label, created}).</summary>
+        void FilesChanged(JArray files);
     }
 
     /// <summary>A message the user sent while the agent was working; it waits until the current step has finished.</summary>
@@ -71,6 +75,10 @@ namespace PlsqlDevAgent.Agent
         private double _tokensPerChar = 1 / 3.5;   // calibrated from the server's usage numbers
         private JArray _tasks = new JArray();
         private bool _lastPlanMode;
+        /// <summary>The current request is a message the user typed (see <see cref="Send"/>).</summary>
+        private volatile bool _typedRequest;
+        /// <summary>The text the user had selected in the editor when sending the current request (attached to it), or null.</summary>
+        private volatile EditorSelection _requestSelection;
 
         public AgentConfig Config { get; private set; }
         public ConnectionGuard Guard { get; } = new ConnectionGuard();
@@ -403,9 +411,15 @@ namespace PlsqlDevAgent.Agent
         /// <paramref name="expand"/>: produces the message text first (the prompt of an MCP server, /server:prompt);
         /// the agent is busy (and can be stopped) meanwhile.
         /// </summary>
-        public bool Send(string userText, bool planMode = false, string checkpoint = null, Func<CancellationToken, Task<string>> expand = null)
+        /// <param name="selection">Text selected in the editor that goes with the message (see <see cref="Mentions.AttachSelection"/>).</param>
+        /// <param name="typed">The text is what the user typed (not a command, skill or server prompt): it is checked for
+        /// preferences the agent should keep in its memory.</param>
+        public bool Send(string userText, bool planMode = false, string checkpoint = null, Func<CancellationToken, Task<string>> expand = null, bool typed = true,
+                         EditorSelection selection = null)
         {
             if (IsBusy) return false;
+            _typedRequest = typed && expand == null;
+            _requestSelection = selection;
             if (checkpoint != null)
             {
                 _checkpoint = checkpoint;
@@ -424,7 +438,7 @@ namespace PlsqlDevAgent.Agent
             if (idx < 0) return false;
             var text = StripInjectedBlocks((string)_history[idx]["content"]);
             while (_history.Count > idx) _history.RemoveAt(_history.Count - 1);
-            return Send(text, _lastPlanMode);
+            return Send(text, _lastPlanMode, selection: _requestSelection); // the same request: the same selection
         }
 
         /// <summary>Summarizes the whole conversation now (/compact).</summary>
@@ -511,6 +525,7 @@ namespace PlsqlDevAgent.Agent
             if (!_ide.UsesOwnSession) _ctx.ResetSchemaCache();
             _userSchema = null; // read for the context block of the request
             int changes = _ctx.SessionChanges, generation = DatabaseGeneration;
+            var checkpoint = _checkpoint;
             try
             {
                 await RunTurnsAsync(userText, planMode, ct).ConfigureAwait(false);
@@ -518,7 +533,39 @@ namespace PlsqlDevAgent.Agent
             finally
             {
                 ReturnToUserSchema(_userSchema, changes, generation, ct.IsCancellationRequested);
+                // not after Stop: reading the open windows needs the IDE's main thread, which may still run a statement
+                if (!ct.IsCancellationRequested) ReportChangedFiles(checkpoint);
             }
+        }
+
+        /// <summary>
+        /// Files this request created or changed that are not open in PL/SQL Developer: listed at the end with an Open button,
+        /// so the user sees them (user request 2026-12: new files of a plan were easy to miss). Undone changes do not count.
+        /// </summary>
+        private void ReportChangedFiles(string checkpoint)
+        {
+            try
+            {
+                var journal = Journal;
+                var start = journal?.StartOfCheckpoint(checkpoint);
+                if (start == null) return;
+                // oldest first: the first change of a file tells whether the request created it
+                var changes = journal.OpenFrom(start.Value).Where(c => c.Kind == ChangeRecord.File && !string.IsNullOrEmpty(c.Path))
+                    .OrderBy(c => c.Seq).ToList();
+                if (changes.Count == 0) return;
+                var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var f in _ide.GetOpenFiles())
+                    try { open.Add(System.IO.Path.GetFullPath(f)); } catch { }
+                var items = new JArray();
+                foreach (var g in changes.GroupBy(c => System.IO.Path.GetFullPath(c.Path), StringComparer.OrdinalIgnoreCase))
+                {
+                    if (open.Contains(g.Key) || !System.IO.File.Exists(g.Key)) continue;
+                    var first = g.First();
+                    items.Add(new JObject { ["path"] = g.Key, ["label"] = first.Label ?? System.IO.Path.GetFileName(g.Key), ["created"] = first.Before == null });
+                }
+                if (items.Count > 0) _ui.FilesChanged(items);
+            }
+            catch (Exception ex) { Log.Warn("Listing the files the request changed failed: " + ex.Message); }
         }
 
         private int DatabaseGeneration { get { lock (_databaseLock) return _databaseGeneration; } }
@@ -586,12 +633,14 @@ namespace PlsqlDevAgent.Agent
             // skills: read from their folders once per request (load_skill is only offered when there are some)
             _hasSkills = SkillsLoader.Available(Config).Count > 0;
             var tools = AvailableTools(guard, planMode);
-            var toolSchemas = new JArray(tools.Select(t => t.ToOpenAiTool()));
+            var toolSchemas = new JArray(tools.Select(t => ToolTimeouts.Schema(t, Config)));
             _ctx.PlanMode = planMode; // read-only tools that could change data (measure_sql with DML) check it
             var notes = new List<string>();
             while (_notes.TryDequeue(out var n)) notes.Add(n);
             if (LocalChanges.Describe(_ctx.ChangeTarget.Value) is string target)
                 notes.Add($"Changes of objects that also have local source files go to: {target} (the user's choice in this chat).");
+            // models tend to save memories only when asked: a correction or a "we always …" in the message is pointed out
+            if (Config.MemoryEnabled && _typedRequest && MemoryStore.StatesPreference(userText)) notes.Add(MemoryStore.PreferenceNote);
             string contextBlock;
             try
             {
@@ -616,13 +665,15 @@ namespace PlsqlDevAgent.Agent
             }
 
             var (attachText, attachItems) = await Mentions.ResolveAsync(userText, _ctx).ConfigureAwait(false);
+            // the text the user had selected in the editor when sending (the chip above the input box)
+            attachText = Mentions.AttachSelection(attachText, attachItems, _requestSelection, Config.ToolOutputLimit);
             if (attachItems.Count > 0) _ui.Attachments(attachItems);
             var userMessage = new JObject { ["role"] = "user", ["content"] = contextBlock + userText + attachText };
             _history.Add(userMessage);
             if (_checkpoint != null) _checkpointMessages[_checkpoint] = (string)userMessage["content"];
 
-            int continues = 0, stepsInRound = 0, lookupTurns = 0, focusNudges = 0, rawToolCalls = 0, turnsSinceTasks = 0;
-            bool progressSinceNudge = true;
+            int continues = 0, stepsInRound = 0, lookupTurns = 0, focusNudges = 0, rawToolCalls = 0, turnsSinceTasks = 0, toolCallsInRequest = 0;
+            bool progressSinceNudge = true, memoryTouched = false, memoryNoted = false;
             for (int step = 0; ; step++, stepsInRound++)
             {
                 if (stepsInRound >= Config.MaxSteps)
@@ -651,7 +702,7 @@ namespace PlsqlDevAgent.Agent
                 AssistantTurn turn;
                 try
                 {
-                    turn = await _client.StreamChatAsync(Config, messages, toolSchemas, new Sink(_ui, messageId), ct).ConfigureAwait(false);
+                    turn = await _client.StreamChatAsync(Config, messages, toolSchemas, new Sink(_ui, messageId, () => _ctx.EditorBinding?.Value?.NameUi), ct).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -824,6 +875,20 @@ namespace PlsqlDevAgent.Agent
                     turnsSinceTasks = 0;
                 }
 
+                // the memory: models save only when asked unless reminded. Once per larger request, when its task list is (almost)
+                // done and nothing was saved, the newest tool result reminds the model to save what it learned together with the
+                // final answer – it comes in the next turn anyway, so this costs no extra model turn
+                toolCallsInRequest += calls.Count;
+                if (calls.Any(c => c.Name == SaveMemoryTool.ToolName)) memoryTouched = true;
+                if (!memoryNoted && !memoryTouched && Config.MemoryEnabled && !planMode && toolCallsInRequest >= MemoryNoteMinToolCalls
+                    && tasksUpdated && _tasks.Count > 0 && OpenTasks().Count <= 1
+                    && _history.Last is JObject newestResult && (string)newestResult["role"] == "tool")
+                {
+                    newestResult["content"] = (string)newestResult["content"] + "\n\n" + MemoryStore.EndOfTaskNote;
+                    memoryNoted = true;
+                    Log.Info($"Memory note at the end of the task list ({toolCallsInRequest} tool calls, nothing saved yet)");
+                }
+
                 // messages the user typed during this step: the model reads them before its next step (like a new
                 // request, but without ending this one); a message can change the direction, so the focus counter restarts
                 ct.ThrowIfCancellationRequested();
@@ -915,6 +980,9 @@ namespace PlsqlDevAgent.Agent
         /// <summary>Model turns without update_tasks (and without a change) before the task list note.</summary>
         public const int TaskNoteAfterTurns = 3;
 
+        /// <summary>Tool calls of a request from which the end of its task list gets the memory note (smaller ones rarely teach much).</summary>
+        public const int MemoryNoteMinToolCalls = 5;
+
         internal static string TaskNote(JArray tasks)
         {
             int done = tasks.Count(t => (string)t["status"] == "completed");
@@ -970,7 +1038,7 @@ namespace PlsqlDevAgent.Agent
                             && t.Name != SaveMemoryTool.ToolName) // helpers read the memory (their prompt), only the agent changes it
                 .Where(t => !t.NeedsWorkspace || Config.HasWorkspace)
                 .ToList();
-            var schemas = new JArray(tools.Select(t => t.ToOpenAiTool()));
+            var schemas = new JArray(tools.Select(t => ToolTimeouts.Schema(t, Config)));
             // shares the schema cache with the agent and the other helpers that run in parallel
             var subCtx = _ctx.ForHelper(ct, r => Task.FromResult(new ApprovalResult { Approved = false, Feedback = "Helper agents are read-only." }));
             if (parentCallId != null) subCtx.Progress = text => _ui.SubtaskStep(parentCallId, text);
@@ -1028,9 +1096,26 @@ namespace PlsqlDevAgent.Agent
                         try { summary = tool?.Summarize(args) ?? ""; } catch { }
                         _ui.SubtaskStep(parentCallId, $"{call.Name} {summary}".Trim());
                         if (!_ide.UsesOwnSession) subCtx.ResetSchemaCache(); // the user's windows may have switched the shared session's schema
-                        result = tool == null
-                            ? $"Error: unknown tool '{call.Name}'."
-                            : await Task.Run(() => tool.ExecuteAsync(args, subCtx)).ConfigureAwait(false);
+                        if (tool == null) result = $"Error: unknown tool '{call.Name}'.";
+                        else
+                        {
+                            int seconds = ToolTimeouts.Applies(tool) ? ToolTimeouts.Seconds(args, Config, tool.Name) : 0;
+                            args.Remove(ToolTimeouts.ParameterName);
+                            using (var timer = new ToolTimer(seconds, ct))
+                            {
+                                var callCtx = subCtx.ForCall(subCtx.CallId);
+                                callCtx.Cancellation = timer.Token;
+                                callCtx.TimeoutSeconds = seconds;
+                                try { result = await timer.RunAsync(() => tool.ExecuteAsync(args, callCtx)).ConfigureAwait(false); }
+                                catch (OperationCanceledException) when (timer.TimedOut)
+                                {
+                                    bool sqlRunning;
+                                    try { sqlRunning = _ide.IsExecutingSql; } catch { sqlRunning = false; }
+                                    Log.Warn($"Helper tool {call.Name} timed out after {seconds} s");
+                                    result = ToolTimeouts.Message(call.Name, seconds, sqlRunning, Config);
+                                }
+                            }
+                        }
                     }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex) { result = "Error: " + ex.GetBaseException().Message; }
@@ -1076,6 +1161,14 @@ namespace PlsqlDevAgent.Agent
             var tool = tools.FirstOrDefault(t => t.Name == call.Name);
             string summary = "";
             try { summary = tool?.Summarize(args) ?? ""; } catch { }
+            // the editor tools work on the request's window, which need not be the active one: the tool line names it
+            try
+            {
+                bool onEditor = WriteTargets.EditorTools.Contains(call.Name) || (call.Name == "compile_plsql" && (bool?)args["from_editor"] == true);
+                if (onEditor && _ctx.EditorBinding?.Value?.NameUi is string window)
+                    summary = call.Name == "compile_plsql" || string.IsNullOrEmpty(summary) ? window : summary + " · " + window;
+            }
+            catch { }
             _ui.ToolStart(call.Id, call.Name, summary, args.ToString(Formatting.Indented));
 
             if (tool == null)
@@ -1104,35 +1197,64 @@ namespace PlsqlDevAgent.Agent
             bool ok = true;
             // own context per call: calls may run in parallel (helper agents), each with its call id and UI metadata
             var callCtx = _ctx.ForCall(call.Id);
-            callCtx.RequestApproval = r => ApproveAsync(r, call.Id);
-            callCtx.RunSubtask = task => RunSubtaskAsync(task, call.Id, callCtx.Cancellation);
-            callCtx.Progress = text => _ui.SubtaskStep(call.Id, text);
-            callCtx.AskUser = (question, options) => _ui.AskUser(call.Id, question, options, callCtx.Cancellation);
-            if (!_ide.UsesOwnSession) callCtx.ResetSchemaCache(); // the user's windows share the session and may have switched the schema
-            try
+            var requestCt = callCtx.Cancellation;
+            // the call's timeout: chosen by the model (timeout_seconds) or the setting; waiting for the user does not count
+            int timeoutSeconds = ToolTimeouts.Applies(tool) ? ToolTimeouts.Seconds(args, Config, tool.Name) : 0;
+            args.Remove(ToolTimeouts.ParameterName);
+            using (var timer = new ToolTimer(timeoutSeconds, requestCt))
             {
-                result = await Task.Run(() => tool.ExecuteAsync(args, callCtx)).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                _ui.ToolEnd(call.Id, false, "Cancelled.", callCtx.UiMeta);
-                throw;
-            }
-            catch (Exception ex) when (ex is ToolArgumentException || ex is OracleSqlException || ex is IdeException || ex is TimeoutException || ex is McpException)
-            {
-                ok = false;
-                result = "Error: " + ex.Message;
-            }
-            catch (Exception ex)
-            {
-                Log.Error($"Tool {call.Name} failed", ex);
-                ok = false;
-                result = "Error: " + ex.GetBaseException().Message;
-            }
+                callCtx.Cancellation = timer.Token;
+                callCtx.TimeoutSeconds = timeoutSeconds;
+                // a call that ran out of time may go on in the background: it must not ask the user any more
+                callCtx.RequestApproval = r => timer.TimedOut
+                    ? Task.FromResult(new ApprovalResult { Approved = false, Feedback = "The tool call had already timed out." })
+                    : timer.WhilePaused(() => ApproveAsync(r, call.Id));
+                callCtx.RunSubtask = task => RunSubtaskAsync(task, call.Id, timer.Token);
+                callCtx.Progress = text => _ui.SubtaskStep(call.Id, text);
+                callCtx.AskUser = (question, options) => timer.TimedOut ? Task.FromResult<string>(null)
+                    : timer.WhilePaused(() => _ui.AskUser(call.Id, question, options, requestCt));
+                if (!_ide.UsesOwnSession) callCtx.ResetSchemaCache(); // the user's windows share the session and may have switched the schema
+                try
+                {
+                    result = await timer.RunAsync(() => tool.ExecuteAsync(args, callCtx)).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (timer.TimedOut)
+                {
+                    bool sqlRunning;
+                    try { sqlRunning = _ide.IsExecutingSql; } catch { sqlRunning = false; }
+                    Log.Warn($"Tool {call.Name} timed out after {timeoutSeconds} s" + (sqlRunning ? " (its statement keeps running in the agent's session)" : ""));
+                    result = ToolTimeouts.Message(call.Name, timeoutSeconds, sqlRunning, Config);
+                    if (sqlRunning)
+                        _ui.Notice(L.T("{0} did not finish within {1} s, so the agent stopped waiting. The database statement keeps running in the agent's session until Oracle finishes it; the agent's next database access waits for it.", call.Name, timeoutSeconds));
+                    result = Db.Truncate(result, tool.OutputLimit(Config));
+                    _ui.ToolEnd(call.Id, false, result, callCtx.UiMeta);
+                    return result;
+                }
+                catch (OperationCanceledException)
+                {
+                    _ui.ToolEnd(call.Id, false, "Cancelled.", callCtx.UiMeta);
+                    throw;
+                }
+                catch (Exception ex) when (ex is ToolArgumentException || ex is OracleSqlException || ex is IdeException || ex is TimeoutException || ex is McpException)
+                {
+                    ok = false;
+                    result = "Error: " + ex.Message;
+                }
+                catch (Exception ex)
+                {
+                    Log.Error($"Tool {call.Name} failed", ex);
+                    ok = false;
+                    result = "Error: " + ex.GetBaseException().Message;
+                }
 
-            result = Db.Truncate(result ?? "", tool.OutputLimit(Config));
-            _ui.ToolEnd(call.Id, ok, result, callCtx.UiMeta);
-            return result;
+                // the time ran out while the tool was ending (it may have reported the cancellation as a normal result)
+                if (timer.TimedOut)
+                    result = (result ?? "") + $"\n\n[Note from PL/Pilot: this call reached its timeout of {timeoutSeconds} s ({ToolTimeouts.ParameterName}); " +
+                             "a cancelled or incomplete result above is due to that.]";
+                result = Db.Truncate(result ?? "", tool.OutputLimit(Config));
+                _ui.ToolEnd(call.Id, ok, result, callCtx.UiMeta);
+                return result;
+            }
         }
 
         private async Task<ApprovalResult> ApproveAsync(ApprovalRequest request, string callId)
@@ -1373,10 +1495,34 @@ namespace PlsqlDevAgent.Agent
         {
             private readonly IAgentUi _ui;
             private readonly string _id;
-            public Sink(IAgentUi ui, string id) { _ui = ui; _id = id; }
+            private readonly Func<string> _editorWindow;
+            private int _lastIndex = -1, _lastTick;
+            private string _lastTarget;
+
+            /// <param name="editorWindow">Name of the request's editor window for the user (null: not bound yet).</param>
+            public Sink(IAgentUi ui, string id, Func<string> editorWindow = null) { _ui = ui; _id = id; _editorWindow = editorWindow; }
             public void OnContent(string delta) => _ui.AssistantDelta(_id, delta);
             public void OnReasoning(string delta) => _ui.ReasoningDelta(_id, delta);
             public void OnToolCallStarted(int index, string name) { }
+
+            /// <summary>Where the call writes to and how much is written so far – a few times per second, and when the target becomes known.</summary>
+            public void OnToolCallArguments(int index, string name, string arguments)
+            {
+                int now = Environment.TickCount, chars = arguments?.Length ?? 0;
+                bool sameCall = index == _lastIndex, due = !sameCall || unchecked(now - _lastTick) >= 300;
+                // once known, the target stays (a large argument is not scanned again for every chunk)
+                string target = sameCall ? _lastTarget : null;
+                if (target == null && (due || chars < 4096))
+                {
+                    try { target = WriteTargets.FromPartialArguments(name, arguments, _editorWindow?.Invoke()); }
+                    catch { target = null; }
+                }
+                if (!due && target == _lastTarget) return;
+                _lastIndex = index;
+                _lastTarget = target;
+                _lastTick = now;
+                _ui.ToolCallWriting(_id, name, target, chars);
+            }
         }
     }
 }

@@ -369,6 +369,20 @@ namespace PlsqlDevAgent.Util
                 "Befehle der Form `/server:prompt` sind Prompts Ihrer MCP-Server; `@server:name` hängt eine Ressource eines MCP-Servers an.",
             ["Note: \"Auto approve SQL\" is on and MCP servers are connected. Text from external systems (e.g. a ticket) could make the agent run SQL without asking you. Consider turning auto approve off."] =
                 "Hinweis: „SQL automatisch zulassen“ ist an und MCP-Server sind verbunden. Text aus externen Systemen (z. B. ein Ticket) könnte den Agent dazu bringen, SQL ohne Rückfrage auszuführen. Erwägen Sie, das automatische Zulassen auszuschalten.",
+            // 0.9.0
+            ["active editor"] = "aktiver Editor",
+            ["new window"] = "neues Fenster",
+            ["memory"] = "Gedächtnis",
+            ["PL/SQL block"] = "PL/SQL-Block",
+            ["The file {0} cannot be opened: it no longer exists or is not in the project folder."] =
+                "Die Datei {0} kann nicht geöffnet werden: Sie existiert nicht mehr oder liegt nicht im Projektordner.",
+            ["PL/SQL Developer could not open {0}."] = "PL/SQL Developer konnte {0} nicht öffnen.",
+            ["{0} lines"] = "{0} Zeilen",
+            ["Lines {0}–{1}"] = "Zeilen {0}–{1}",
+            ["Line {0}"] = "Zeile {0}",
+            ["selection in {0}"] = "Auswahl im {0}",
+            ["{0} did not finish within {1} s, so the agent stopped waiting. The database statement keeps running in the agent's session until Oracle finishes it; the agent's next database access waits for it."] =
+                "{0} war nach {1} s nicht fertig, der Agent wartet nicht mehr darauf. Die Datenbankanweisung läuft in der Sitzung des Agenten weiter, bis Oracle sie beendet; der nächste Datenbankzugriff des Agenten wartet darauf.",
         };
     }
 }

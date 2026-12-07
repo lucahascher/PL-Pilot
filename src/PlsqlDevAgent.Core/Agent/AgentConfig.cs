@@ -58,6 +58,13 @@ namespace PlsqlDevAgent.Agent
         /// many seconds the user is asked first, because a running statement cannot be stopped. 0 = never ask.
         /// </summary>
         public int ConfirmSlowQuerySeconds { get; set; } = 60;
+        /// <summary>
+        /// How long the agent waits for one tool call (query, statement, compile, search, helper) when the model does not set
+        /// timeout_seconds itself (see Agent/Tools/ToolTimeouts.cs). Waiting for the user's approval does not count.
+        /// </summary>
+        public int ToolTimeoutSeconds { get; set; } = 300;
+        /// <summary>The longest timeout_seconds the model may choose for one tool call.</summary>
+        public int MaxToolTimeoutSeconds { get; set; } = 1800;
         public int MaxToolOutputChars { get; set; } = 40000;
         /// <summary>Rough size budget of the conversation; older tool outputs are shortened above it.</summary>
         public int ContextBudgetChars { get; set; } = 300000;

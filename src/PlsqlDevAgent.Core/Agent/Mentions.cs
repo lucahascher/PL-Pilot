@@ -142,6 +142,31 @@ namespace PlsqlDevAgent.Agent
             return (sb.ToString(), items);
         }
 
+        /// <summary>
+        /// The text the user selected in the editor (shown above the input box, "Lines 12–30 selected") goes with the message
+        /// as an attachment: added to <paramref name="attachText"/> (the block of the @-mentions, or a new one) and as a chip
+        /// for the UI. A very large selection is only named with its lines (the model reads what it needs).
+        /// </summary>
+        public static string AttachSelection(string attachText, JArray items, Ide.EditorSelection sel, int maxChars)
+        {
+            if (sel == null || string.IsNullOrWhiteSpace(sel.Text)) return attachText;
+            var text = sel.Text.Replace("\r\n", "\n").TrimEnd('\n');
+            bool hasLines = sel.StartLine > 0;
+            var lines = !hasLines ? $"{sel.LineCount} lines" : sel.EndLine > sel.StartLine ? $"lines {sel.StartLine}-{sel.EndLine}" : $"line {sel.StartLine}";
+            var body = text.Length <= maxChars ? text
+                : $"(a large selection: {sel.LineCount} lines, {text.Length:N0} characters – read the part you need with get_editor_text" +
+                  (hasLines ? $" start_line={sel.StartLine} end_line={sel.EndLine})" : ")");
+            var block = $"<attachment name=\"selection in the {sel.WindowName}, {lines}\" kind=\"selection\">\n{body}\n</attachment>\n";
+            items.Add(new JObject
+            {
+                ["label"] = !hasLines ? Util.L.T("{0} lines", sel.LineCount) : sel.EndLine > sel.StartLine ? Util.L.T("Lines {0}–{1}", sel.StartLine, sel.EndLine) : Util.L.T("Line {0}", sel.StartLine),
+                ["ok"] = true,
+                ["detail"] = Util.L.T("selection in {0}", sel.WindowNameUi),
+            });
+            int end = (attachText ?? "").LastIndexOf("</attachments>", StringComparison.Ordinal);
+            return end < 0 ? "\n\n<attachments>\n" + block + "</attachments>" : attachText.Insert(end, block);
+        }
+
         private static string ResolveFile(ToolContext ctx, string mention)
         {
             if (!ctx.Config.HasWorkspace) return null;

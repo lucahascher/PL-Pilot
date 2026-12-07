@@ -153,6 +153,9 @@ namespace PlsqlDevAgent.Agent.Tools
         public CancellationToken Cancellation;
         public Func<ApprovalRequest, Task<ApprovalResult>> RequestApproval;
 
+        /// <summary>Timeout of the current tool call in seconds (<see cref="ToolTimeouts"/>); 0: none.</summary>
+        public int TimeoutSeconds;
+
         /// <summary>Extra information for the chat UI about the current tool call (undo id, backups); set by tools.</summary>
         public JObject UiMeta;
 

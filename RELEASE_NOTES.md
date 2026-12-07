@@ -1,5 +1,87 @@
 # PL/Pilot – Release Notes
 
+## 0.9.0 – 2026-12-07
+
+The open points from daily use: timeouts, the editor selection in the chat, where the agent writes, and a memory that
+fills itself.
+
+### New
+
+- **Timeouts for tool calls, chosen by the agent.** Every tool call now waits a limited time. Calls that can take long
+  – queries and statements, compiling, `explore_objects` / `search_source` over large schemas, unit tests, helper
+  agents – have a new argument `timeout_seconds` that the agent sets per call from the runtime it expects (table
+  sizes from the dossiers and statistics, Oracle's estimate, run times of earlier calls in the chat). Without it the
+  new setting *Tool Timeout (s)* applies (default 300 s); *Longest Tool Timeout (s)* (default 1,800 s) is the most the
+  agent may choose and the default of a helper agent (`run_subtask`), which makes several slow model requests.
+  Before, a statement could keep the agent waiting for up to 10 minutes.
+  - A call that timed out (and may still go on in the background) can no longer ask you for an approval or a decision.
+  - Waiting for your approval or for your answer to a question does not count.
+  - A query Oracle estimates to take longer than its timeout is not started; the agent is told to narrow it or to
+    allow more time.
+  - After a timeout the agent stops waiting and is told not to repeat the call unchanged. A database statement
+    cannot be interrupted from a plug-in: it keeps running in the agent's session until Oracle finishes it, the
+    agent's next database access waits for it, and the chat says so.
+- **The selection in the editor goes with your message.** Select lines in the active editor window and the chip
+  *Lines 12–30 selected* appears above the input box; the selected text is sent with your next message (with its
+  window and line numbers), so "explain this" or "make this faster" refer to it. The message shows the attachment
+  like an `@` mention. Click the chip to leave the selection out; after sending, the chip hides until you select
+  something else. Nothing is sent from a window you excluded from the chat.
+- **Where the agent writes.** While the model is still writing a tool call, the status line shows its target:
+  *Writing → sql\orders.pkb*, *Writing → Program window (PACKAGE BODY SCOTT.EMP_API)*, *Writing → UPDATE SCOTT.EMP*,
+  with the size written so far – useful for long edits that take the model a while. Plain answer text is shown as
+  *Writing the answer*. The tool lines of the editor tools name the window they work on.
+- **Changed files at the end of a request.** When the agent created or changed files in the project folder that are
+  not open in PL/SQL Developer, the end of its answer lists them (new ones marked *new*) with *Open* and *Open all*.
+  Undone changes are not listed; only files inside the project folder can be opened this way.
+
+### Changed
+
+- **The memory fills itself.** The agent saved memories practically only when asked. The rules now make it part of
+  the job: save right away when you correct the agent or say how you want things done ("bei uns immer …", "never …",
+  "from now on …"), and at the end of a larger task – in the same response as the final answer – what took several
+  look-ups to find out. A message that states a preference reminds the agent in its context, and once per larger
+  request (five tool calls or more) the end of its task list reminds it to check what is worth keeping. Neither costs
+  an extra model turn.
+- **Questions of the agent** (`ask_user`) list their options one below the other, numbered, and keep the line breaks
+  and lists of the question. The agent is told to ask one decision per question.
+- **Settings → Memory:** the saved entries are collapsed (*Show 12 entries*) and scroll inside a box when opened.
+
+### Fixed
+
+- **Deleting the open chat** from the chat list left it open: the conversation stayed in the view and in the agent's
+  context, and was saved again under a new name with the next answer. It is now closed like *New Chat* (a running
+  request is stopped after asking).
+- **The status line with a long text** (a tool with a long summary, a long thought) pushed the step, the times and
+  *Esc to stop* out of the window. The text is now cut with "…" (the whole text is in its tooltip), the step and the
+  times always stay visible.
+
+### For developers
+
+- `Agent/Tools/ToolTimeouts.cs`: `ToolTimeouts` (which tools offer `timeout_seconds`, limits, schema, prompt rule,
+  message) and `ToolTimer` (linked cancellation token, paused while waiting for the user, stops waiting also for a
+  tool that blocks without looking at the token). `IdeCancellation.WaitLimit` replaces the SQL thread's fixed
+  10-minute wait inside a timed call; `ToolContext.TimeoutSeconds`. Settings `ToolTimeoutSeconds`,
+  `MaxToolTimeoutSeconds`.
+- `Agent/Tools/WriteTargets.cs` reads the target from incomplete JSON arguments; `IStreamSink.OnToolCallArguments`,
+  `IAgentUi.ToolCallWriting` (page message `tool_writing`, not saved with the chat).
+- `IIde.GetOpenFiles()` and `IIde.GetSelection()` (`EditorSelection`; the real IDE reads the whole editor text only
+  when the selection or the cursor changed), `EditorText.LocateSelection`; the chat window polls the selection every
+  0.7 s (page message `selection`, `send` with `selection: true`), `Mentions.AttachSelection` adds it as an attachment
+  of kind `selection`. `IAgentUi.FilesChanged` (page message `files_changed`, saved with the chat), host message
+  `open_file`.
+- `MemoryStore.StatesPreference`, `PreferenceNote`, `EndOfTaskNote`; `AgentSession.MemoryNoteMinToolCalls`.
+- Harness: new group `Release090Checks` (20 checks); `MemoryChecks` checks the collapsed list; the mock IDE has a
+  query that hangs (`PDA_HANG`), records opened files and simulates the selection like PL/SQL Developer (selected
+  text + cursor).
+
+### Tested
+
+- Harness (simulated IDE, scripted model): 362 checks passed (20 new in `Release090Checks`, 1 new in `MemoryChecks`);
+  German run 21 checks passed.
+- Not tested yet in PL/SQL Developer and not with a real model: the selection polling and the line numbers in the
+  real editor, `IDE_Filename` for all window types, whether DeepSeek / gemma choose sensible `timeout_seconds` and
+  save memories on their own.
+
 ## 0.8.0 – 2026-12-02
 
 Steer the agent while it works, and let it remember what it learned.

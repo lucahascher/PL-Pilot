@@ -20,6 +20,19 @@ namespace PlsqlDevAgent.Ide
             get => Ambient.Value;
             set => Ambient.Value = value;
         }
+
+        private static readonly AsyncLocal<TimeSpan?> AmbientLimit = new AsyncLocal<TimeSpan?>();
+
+        /// <summary>
+        /// How long a database call of the current flow waits; null: the IDE's default limit. A tool call with a timeout sets
+        /// <see cref="Timeout.InfiniteTimeSpan"/>: its <see cref="Current"/> token fires when the time is up (without the time
+        /// spent waiting for the user's approval).
+        /// </summary>
+        public static TimeSpan? WaitLimit
+        {
+            get => AmbientLimit.Value;
+            set => AmbientLimit.Value = value;
+        }
     }
 
     /// <summary>

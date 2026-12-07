@@ -230,6 +230,56 @@ namespace PlsqlDevAgent.Ide
             return Normalize(Str(IDE_GetText())) == wanted;
         });
 
+        public System.Collections.Generic.List<string> GetOpenFiles() => MainThread.Invoke(() =>
+        {
+            var list = new System.Collections.Generic.List<string>();
+            if (IDE_Filename == null) return list;
+            if (IDE_GetWindowCount == null || IDE_SelectWindow == null)
+            {
+                // very old versions: only the active window can be reached
+                var f = (IDE_GetWindowType?.Invoke() ?? 0) != 0 ? Str(IDE_Filename()) : "";
+                if (!string.IsNullOrEmpty(f)) list.Add(f);
+                return list;
+            }
+            int count = IDE_GetWindowCount();
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    if (IDE_SelectWindow(i) == 0 || (IDE_GetWindowType?.Invoke() ?? 0) == 0) continue;
+                    var f = Str(IDE_Filename());
+                    if (!string.IsNullOrEmpty(f)) list.Add(f);
+                }
+            }
+            finally
+            {
+                IDE_SelectWindow(0);
+            }
+            return list;
+        }, label: "names of the open files");
+
+        // the chat polls the selection: the whole editor text is only read again when the selection or the cursor changed
+        private string _selectionKey;
+        private EditorSelection _selection;
+
+        public EditorSelection GetSelection() => MainThread.Invoke(() =>
+        {
+            if ((IDE_GetWindowType?.Invoke() ?? 0) == 0 || IDE_WindowHasEditor?.Invoke(1) == 0) return null;
+            var text = Str(IDE_GetSelectedText());
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            var c = ReadContext();
+            var key = $"{c.EditorHandle}|{c.CursorLine}|{c.CursorColumn}|{text.Length}|{text.GetHashCode()}";
+            if (key == _selectionKey && _selection != null) return _selection;
+            Util.EditorText.LocateSelection(Str(IDE_GetText()), text, c.CursorLine, c.CursorColumn, out var start, out var end);
+            var selection = new EditorSelection
+            {
+                Text = text, StartLine = start, EndLine = end, WindowKey = c.WindowKey, WindowName = c.WindowName, WindowNameUi = c.WindowNameUi,
+            };
+            _selectionKey = key;
+            _selection = selection;
+            return selection;
+        }, label: "selection in the active editor");
+
         /// <summary>
         /// Calls <paramref name="visit"/>(index, text) for every child window with a code editor until it returns true.
         /// IDE_SelectWindow points the plug-in functions to a window without activating it; selection is reset to the
@@ -527,12 +577,13 @@ namespace PlsqlDevAgent.Ide
         private T RunSql<T>(string sql, Func<T> body)
         {
             var ct = IdeCancellation.Current;
+            var limit = IdeCancellation.WaitLimit ?? SqlTimeout; // a tool call's own timeout (its token) replaces the default
             ct.ThrowIfCancellationRequested();
             MainThread.Invoke(RequireConnection);
             if (!_sessionReady)
             {
                 // never switch the session under a statement that is still running (e.g. one the user stopped waiting for)
-                if (SqlThread.IsBusy && !MainThread.IsMainThread) SqlThread.WaitIdle(ct, SqlTimeout);
+                if (SqlThread.IsBusy && !MainThread.IsMainThread) SqlThread.WaitIdle(ct, limit);
                 MainThread.Invoke(EnsureSession);
             }
 
@@ -548,7 +599,7 @@ namespace PlsqlDevAgent.Ide
                 return body();
             }
 
-            return _ownSession ? SqlThread.Run(OneLine(sql), Run, ct, SqlTimeout) : MainThread.Invoke(Run, label: "SQL in PL/SQL Developer's main session: " + OneLine(sql));
+            return _ownSession ? SqlThread.Run(OneLine(sql), Run, ct, limit) : MainThread.Invoke(Run, label: "SQL in PL/SQL Developer's main session: " + OneLine(sql));
         }
 
         /// <summary>

@@ -52,7 +52,7 @@ Daten gehen nur an diesen Server. Diese Kurzanleitung richtet sich an Anwender; 
 | Was | Wie |
 |---|---|
 | Chat öffnen | Plug-Ins → PL-Pilot → **Chat** |
-| Zu markiertem Code fragen | Code markieren → **Zur Auswahl fragen** oder Rechtsklick im Editor → **PL/Pilot fragen** |
+| Zu markiertem Code fragen | Code im aktiven Editorfenster markieren: Über dem Eingabefeld erscheint *Zeilen 12–30 markiert*, und der markierte Text geht mit Ihrer nächsten Nachricht an den Agent (mit Fenster und Zeilennummern) – „Erklär das“ genügt. Ein Klick auf den Hinweis lässt die Auswahl weg. Alternativ **Zur Auswahl fragen** oder Rechtsklick im Editor → **PL/Pilot fragen** |
 | Zu einem Datenbankobjekt fragen | Rechtsklick im Objekt-Browser → **PL/Pilot zu diesem Objekt fragen** |
 | Befehle | `/` tippen: `/explain`, `/review`, `/document`, `/test`, `/optimize`, `/fix`, `/compact`, `/new`, `/help` – dazu Ihre Skills als `/name` |
 | Skills starten und holen | `/skill name text` startet einen Skill; ist er noch nicht da, liest PL/Pilot die Skill-Ordner neu und lädt die Skills der eingetragenen Webadressen neu herunter – ein eben vom Team veröffentlichter Skill ist so sofort nutzbar. `/skill <Adresse>` installiert Skills von einer Webadresse (Zip, `skills.json` oder `SKILL.md`), aus einem Ordner, einer Zip-Datei oder einer `SKILL.md` in Ihren persönlichen Skill-Ordner. `/skill` allein listet Ihre Skills |
@@ -60,7 +60,7 @@ Daten gehen nur an diesen Server. Diese Kurzanleitung richtet sich an Anwender; 
 | Objekte oder Dateien anhängen | `@` tippen, z. B. `@PKG_AUFTRAG @AUFTRAG` – für Datenbankobjekte wird ein Dossier mitgeschickt (Quelltext bzw. Tabellenstruktur, verwendete Tabellen und Packages, Aufrufer mit ihren Zeilen, Fremdschlüssel-Nachbarn). Die Vorschläge beim Tippen fragen die Datenbank ab; abschaltbar mit der Einstellung *Objekte nach @ vorschlagen* |
 | Aktives Fenster ausblenden | Über dem Eingabefeld steht das geöffnete Fenster. Der Agent weiß, dass es offen ist, liest es aber nur, wenn sich die Anfrage darauf bezieht. Ein Klick darauf streicht es durch: Dann sieht der Agent es nicht und darf es weder lesen noch ändern (gilt für dieses Fenster, bis Sie erneut klicken) |
 | Während der Agent arbeitet weiterarbeiten | Der Agent bleibt bei dem Fenster, das beim Absenden aktiv war (oder das er selbst geöffnet hat) – auch wenn Sie inzwischen in ein anderes Fenster wechseln. Er liest und ändert es im Hintergrund, Ihr Fenster bleibt vorne. Wird das Fenster geschlossen, meldet er das, statt in einem anderen weiterzuschreiben |
-| Fortschritt verfolgen | Unter dem Eingabefeld steht, was der Agent gerade tut (wartet auf das Modell, denkt nach – mit seinem letzten Gedanken –, führt ein Tool aus, wartet auf Ihre Zustimmung) und wie lange schon, dazu Schritt, Gesamtzeit und erzeugte Tokens. Jeder Tool-Aufruf zeigt seine Dauer, jede Antwort endet mit Gesamtzeit, Modell-Durchläufen und Tool-Aufrufen |
+| Fortschritt verfolgen | Unter dem Eingabefeld steht, was der Agent gerade tut (wartet auf das Modell, denkt nach – mit seinem letzten Gedanken –, schreibt die Antwort, führt ein Tool aus, wartet auf Ihre Zustimmung) und wie lange schon, dazu Schritt, Gesamtzeit und erzeugte Tokens. Schreibt das Modell gerade einen Tool-Aufruf, steht dort auch, **wohin** es schreibt (*Schreibt → sqluftrag.pkb*, *Schreibt → Programm-Fenster (PACKAGE BODY …)*) und wie viel schon. Jeder Tool-Aufruf zeigt seine Dauer, jede Antwort endet mit Gesamtzeit, Modell-Durchläufen und Tool-Aufrufen. Hat der Agent Dateien im Projektordner angelegt oder geändert, die nicht in PL/SQL Developer geöffnet sind, listet das Ende der Antwort sie mit **Öffnen** auf |
 | Nachricht nachreichen, während der Agent arbeitet | Einfach weitertippen und Enter drücken: Die Nachricht wartet über dem Eingabefeld, der Agent liest sie nach seinem aktuellen Schritt (wenn die laufenden Tool-Aufrufe fertig sind) und arbeitet damit weiter – so können Sie ergänzen, korrigieren oder ihn von etwas abhalten, ohne die Anfrage zu stoppen. Im Chat erscheint sie an der Stelle, an der er sie gelesen hat. Kommt sie, während er seine Schlussantwort schreibt, wird sie zur nächsten Anfrage. Anklicken (oder `↑` im leeren Eingabefeld) holt sie zum Bearbeiten zurück, × entfernt sie; Esc stoppt den Agenten und legt wartende Nachrichten zurück ins Eingabefeld. Ein `/`-Befehl wartet, bis die Anfrage fertig ist, und läuft dann als eigene Anfrage |
 | Frühere Eingaben | `↑` / `↓` im leeren Eingabefeld |
 | Gespeicherte Chats | Uhr-Symbol im Chat-Kopf |
@@ -80,11 +80,21 @@ daran, zum Ergebnis zu kommen (als Hinweis im Chat sichtbar).
 
 **Gedächtnis:** Der Agent merkt sich über alle Chats hinweg, was Ihre tägliche Arbeit schneller macht – wie Sie
 arbeiten, Fakten über Ihre Umgebung (welches Schema was enthält, wie Sie ausliefern und testen) und Techniken, die er
-sich mühsam erarbeitet hat. Es gibt ein Gedächtnis für alle Chats und Projekte auf diesem PC. Er speichert meist am
-Ende einer Aufgabe und hält es aufgeräumt: ein Thema pro Eintrag; kommt etwas zu einem bekannten Thema hinzu, ersetzt
+sich mühsam erarbeitet hat. Es gibt ein Gedächtnis für alle Chats und Projekte auf diesem PC. Er speichert von sich
+aus, ohne dass Sie darum bitten: sofort, wenn Sie ihn korrigieren oder sagen, wie Sie etwas haben wollen („bei uns
+immer …“, „nie …“, „ab jetzt …“), und am Ende einer größeren Aufgabe, was er erst nach mehreren Nachschlagen
+herausgefunden hat. Er hält es aufgeräumt: ein Thema pro Eintrag; kommt etwas zu einem bekannten Thema hinzu, ersetzt
 ein zusammengeführter Eintrag den alten, veraltete Einträge entfernt er, und ist das Gedächtnis voll (8.000 Zeichen),
 nimmt es erst nach dem Aufräumen Neues auf. Mit „Merk dir …“ oder „Vergiss …“ steuern Sie es selbst. Passwörter und
 Verbindungszeichenfolgen werden abgelehnt. Abschalten, ansehen und löschen unter **Einstellungen → Gedächtnis**.
+
+**Zeitlimits:** Jeder Tool-Aufruf wartet nur begrenzt. Für Aufrufe, die lange dauern können (Abfragen und Anweisungen,
+Kompilieren, Suchen über große Schemas, Unit-Tests, Hilfsagenten), legt der Agent das Zeitlimit pro Aufruf aus der
+erwarteten Laufzeit fest (Tabellengrößen, Oracles Schätzung, frühere Laufzeiten); sonst gilt **Einstellungen → Agent →
+Zeitlimit für Werkzeuge** (Standard 300 s, höchstens *Längstes Zeitlimit für Werkzeuge*, Standard 1.800 s). Das Warten
+auf Ihre Zustimmung zählt nicht mit. Eine Abfrage, die laut Oracle länger dauert als ihr Zeitlimit, wird gar nicht erst
+gestartet. Nach Ablauf wartet der Agent nicht mehr – eine Datenbankanweisung läuft aber in seiner Sitzung weiter, bis
+Oracle sie beendet (ein Plug-in kann sie nicht abbrechen), und sein nächster Datenbankzugriff wartet darauf.
 
 **Zustimmungen:** Vor jeder Änderung erscheint eine Karte mit Diff bzw. SQL:
 **Zulassen**, **Immer zulassen** (für diesen Chat), **Diff öffnen** (Vergleichsfenster von PL/SQL Developer)
@@ -263,7 +273,8 @@ Unter **Einstellungen → Lokale Daten**:
 - **Gespeicherte Chats jetzt löschen**.
 
 Unter **Einstellungen → Gedächtnis** steht, was sich der Agent über die Chats hinweg merkt (siehe *Gedächtnis* oben):
-jeder Eintrag mit Art und Datum und einem Löschen-Symbol, dazu **Gesamtes Gedächtnis löschen** und **Einträge
+die Liste ist zugeklappt (*12 Einträge anzeigen*) und scrollt aufgeklappt in einem eigenen Kasten; jeder Eintrag mit
+Art und Datum und einem Löschen-Symbol, dazu **Gesamtes Gedächtnis löschen** und **Einträge
 aufbewahren (Tage)** – Einträge, die so lange nicht aktualisiert wurden, werden gelöscht (0 = aufbewahren). Die
 Einträge liegen in `%LOCALAPPDATA%\PlsqlDevAgent\memories.json` und gehen mit jeder Anfrage an das Modell.
 

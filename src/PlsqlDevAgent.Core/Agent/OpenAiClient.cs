@@ -41,6 +41,8 @@ namespace PlsqlDevAgent.Agent
         void OnContent(string delta);
         void OnReasoning(string delta);
         void OnToolCallStarted(int index, string name);
+        /// <summary>More arguments of a tool call arrived (<paramref name="arguments"/>: all so far, possibly incomplete JSON).</summary>
+        void OnToolCallArguments(int index, string name, string arguments);
     }
 
     /// <summary>Minimal streaming client for OpenAI compatible /chat/completions endpoints.</summary>
@@ -280,7 +282,11 @@ namespace PlsqlDevAgent.Agent
                                 }
                                 var args = fn["arguments"];
                                 if (args != null)
+                                {
                                     call.Arguments += args.Type == JTokenType.String ? (string)args : args.ToString(Formatting.None);
+                                    // the status line shows where a long call writes to while the model is still writing it
+                                    if (!string.IsNullOrEmpty(call.Name)) sink?.OnToolCallArguments(index, call.Name, call.Arguments);
+                                }
                             }
                         }
                     }

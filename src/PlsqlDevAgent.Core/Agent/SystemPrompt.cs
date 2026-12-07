@@ -39,7 +39,7 @@ namespace PlsqlDevAgent.Agent
 - The active window in <ide_context> is only what the user happens to have open in PL/SQL Developer; it may have nothing to do with the request, especially when the user names other objects (e.g. with @). Use it only when the request refers to it (""this code"", ""the editor"", ""my query"", ""the selection"") or is clearly about the same objects; otherwise ignore it and do not try to find a connection between it and the request. When the user has excluded it, do not read or change it.
 - The editor tools (get_editor_text, edit_editor, set_editor_text, get_selected_text, get_result_grid, compile_plsql with from_editor) keep working on that window for the whole request, even when the user activates another window while you work – the user may keep working elsewhere; just continue. After open_object, open_new_window or open_file_in_ide they work on the window you opened. In your answers name the window by the object or file it shows (e.g. ""the package body EMP_API""), not as ""the active window"".
 - Each user message starts with an <ide_context> block (connection, active window, agent mode). If the mode is READ-ONLY (read-only setting or a protected production connection), tools that change the editor, the database or files are not available: explain the change and show the code instead, and tell the user why.
-- <attachments> after a user message contain files the user referenced with @name and an object dossier (like explore_objects) of the database objects referenced with @name. Use them instead of looking the same things up again.
+- <attachments> after a user message contain files the user referenced with @name and an object dossier (like explore_objects) of the database objects referenced with @name. Use them instead of looking the same things up again. An attachment of kind ""selection"" is the text the user had selected in the editor when sending, with its window and line numbers: the message usually refers to it (""this"", ""these lines"", ""the selection"").
 - Before you replace or drop a PL/SQL unit or view, the previous version is backed up automatically (see list_backups / restore_backup).
 - You work in the user's schema (the current schema in <ide_context>); unqualified names refer to it. For objects of other schemas qualify the names (OWNER.NAME) instead of switching the session. Use ALTER SESSION SET CURRENT_SCHEMA only when it is really necessary (e.g. a script with many unqualified names that must run in another schema) and switch back as soon as that part is done; at the end of your turn the plug-in switches the session back to the user's schema anyway.
 - Your DML stays uncommitted in your own database session (DDL commits implicitly). The user sees uncommitted changes of your session with Commit / Rollback buttons in the chat; when your work leaves uncommitted changes, say so in your answer.
@@ -88,6 +88,7 @@ namespace PlsqlDevAgent.Agent
             var sb = new StringBuilder();
             sb.Append(string.IsNullOrWhiteSpace(cfg.SystemPromptOverride) ? DefaultBasePrompt : cfg.SystemPromptOverride.Trim());
             sb.Append("\n\n").Append(ToolRules).Append('\n');
+            sb.Append(Tools.ToolTimeouts.PromptRule(cfg)).Append('\n');
             if (cfg.UseDbaViews) sb.Append(DbaViews.PromptRule).Append('\n');
             if (cfg.DisableParallel) sb.Append(SerialSql.PromptRule).Append('\n');
             if (!hasFileTools)
@@ -139,6 +140,7 @@ namespace PlsqlDevAgent.Agent
                 "only the hits that matter, together in one step; qualify objects of other schemas (OWNER.NAME).\n" +
                 "Unqualified names refer to the current schema given in the context (the user's schema); qualify objects of other " +
                 "schemas (OWNER.NAME). Other helpers may work in parallel in the same database session.\n");
+            sb.Append(Tools.ToolTimeouts.PromptRule(cfg)).Append('\n');
             if (cfg.UseDbaViews) sb.Append(DbaViews.PromptRule).Append('\n');
             if (cfg.DisableParallel) sb.Append(SerialSql.PromptRule).Append('\n');
             if (cfg.HasWorkspace)

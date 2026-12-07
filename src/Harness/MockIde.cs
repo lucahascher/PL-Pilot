@@ -83,8 +83,30 @@ namespace PlsqlDevAgent.Harness
         public bool ActivateEditorWithText(string text) =>
             GetEditorText().Replace("\r\n", "\n").TrimEnd() == (text ?? "").Replace("\r\n", "\n").TrimEnd();
 
+        /// <summary>Files opened with <see cref="OpenFile"/> (the simulated IDE has no windows for them).</summary>
+        public readonly List<string> OpenedFiles = new List<string>();
+
+        public List<string> GetOpenFiles()
+        {
+            lock (OpenedFiles) return new List<string> { OtherContext().FileName }.Concat(OpenedFiles).ToList();
+        }
+
+        /// <summary>Like PL/SQL Developer: the selected text and the cursor at its end; the lines are located in the text.</summary>
+        public EditorSelection GetSelection() => MainThread.Invoke(() =>
+        {
+            if (OtherWindowActive) return null;
+            var box = _form.Editor;
+            var text = box.SelectedText;
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            int end = box.SelectionStart + box.SelectionLength;
+            int line = box.GetLineFromCharIndex(end) + 1, column = end - box.GetFirstCharIndexFromLine(line - 1) + 1;
+            PlsqlDevAgent.Util.EditorText.LocateSelection(box.Text, text, line, column, out var first, out var last);
+            var c = EditorContext();
+            return new EditorSelection { Text = text, StartLine = first, EndLine = last, WindowKey = c.WindowKey, WindowName = c.WindowName, WindowNameUi = c.WindowNameUi };
+        });
+
         public bool ObjectAction(string action, string objectType, string owner, string name) => true;
-        public bool OpenFile(string path) => true;
+        public bool OpenFile(string path) { lock (OpenedFiles) OpenedFiles.Add(path); return true; }
         public string GetObjectSource(string objectType, string owner, string name) => "";
 
         /// <summary>The joined source query fails like ORA-01489 (a very long line), so Db.ReadSource falls back.</summary>
@@ -106,6 +128,7 @@ namespace PlsqlDevAgent.Harness
             var r = new QueryResult();
             var s = sql.ToUpperInvariant().Replace("DBA_", "ALL_"); // same canned answers with the DBA views setting
             if (s.Contains("PDA_SLOW")) System.Threading.Thread.Sleep(1300); // a slow query of the model
+            if (s.Contains("PDA_HANG")) System.Threading.Thread.Sleep(8000); // longer than its timeout (blocks like SQL on the IDE's main thread)
             if (s.Contains("PRODUCT_COMPONENT_VERSION"))
             {
                 r.Columns.AddRange(new[] { "PRODUCT", "VERSION_FULL" });

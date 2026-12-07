@@ -23,6 +23,8 @@ namespace PlsqlDevAgent.Ide
         public virtual void NewWindow(IdeWindowType type, string text) => Inner.NewWindow(type, text);
         public virtual List<string> GetAllEditorTexts() => Inner.GetAllEditorTexts();
         public virtual bool ActivateEditorWithText(string text) => Inner.ActivateEditorWithText(text);
+        public virtual List<string> GetOpenFiles() => Inner.GetOpenFiles();
+        public virtual EditorSelection GetSelection() => Inner.GetSelection();
         public virtual bool ObjectAction(string action, string objectType, string owner, string name) => Inner.ObjectAction(action, objectType, owner, name);
         public virtual bool OpenFile(string path) => Inner.OpenFile(path);
         public virtual string GetObjectSource(string objectType, string owner, string name) => Inner.GetObjectSource(objectType, owner, name);

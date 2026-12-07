@@ -35,6 +35,11 @@ namespace PlsqlDevAgent.Agent.Tools
             if (confirmAt > 0 && !ctx.IsQueryRunning(wrapped, maxRows))
             {
                 var estimate = await Task.Run(() => Estimate(ctx, sql)).ConfigureAwait(false);
+                // it would run into the call's timeout and then keep the session busy without a result: not started
+                if (estimate != null && ctx.TimeoutSeconds > 0 && estimate.Seconds > ctx.TimeoutSeconds)
+                    return $"Not executed: Oracle estimates {estimate.Describe()} for this query, more than the {ctx.TimeoutSeconds} s this call " +
+                           $"waits ({ToolTimeouts.ParameterName}). Narrow it (selective filters, fewer rows or tables), or – if the full result is " +
+                           $"needed and worth the wait – call it again with a {ToolTimeouts.ParameterName} above the estimate (at most {ToolTimeouts.MaxSeconds(ctx.Config)}).";
                 if (estimate != null && estimate.Seconds >= confirmAt)
                 {
                     var about = estimate.Describe();

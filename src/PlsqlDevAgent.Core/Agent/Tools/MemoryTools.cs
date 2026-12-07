@@ -18,9 +18,10 @@ namespace PlsqlDevAgent.Agent.Tools
         public override string Name => ToolName;
         public override string Description =>
             "Saves what you learned for future chats of this user, or tidies up the memory (# Memory in the system prompt lists " +
-            "the saved entries with their ids). Save rarely – usually once at the end of a task – and only what makes future " +
-            "work faster: the user's workflow and preferences, facts about the environment that took effort to find, a technique " +
-            "that solved a hard problem, or what the user asks you to remember. One topic per entry, short and self-contained. " +
+            "the saved entries with their ids). Save on your own, without being asked: right away when the user corrects you or " +
+            "states a preference, and at the end of a task (in the same response as your final answer) for facts about the " +
+            "environment that took effort to find and techniques that solved a hard problem – plus what the user asks you to " +
+            "remember. Only what makes future work faster. One topic per entry, short and self-contained. " +
             "If an entry on the same topic exists, write ONE merged entry (keep what is still valid from the old one) and list " +
             "the old id in replaces. List wrong or outdated entries in remove; to forget something, pass only remove. Never save " +
             "passwords or other secrets, personal data or table contents.";

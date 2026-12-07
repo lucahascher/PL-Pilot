@@ -7,6 +7,7 @@ using System.Windows.Forms;
 using Newtonsoft.Json;
 using PlsqlDevAgent.Agent;
 using PlsqlDevAgent.Agent.Mcp;
+using PlsqlDevAgent.Agent.Tools;
 using PlsqlDevAgent.UI;
 
 namespace PlsqlDevAgent.Harness
@@ -197,7 +198,7 @@ namespace PlsqlDevAgent.Harness
                     if (!string.IsNullOrEmpty(only))
                         await (Task)GetType().GetMethod(only, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(this, null);
                     else if (PlsqlDevAgent.Util.L.German) await GermanChecks();
-                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); }
+                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); }
                 }
 
                 var transcript = await chat.ExecuteScriptAsync("document.getElementById('messages').innerText");
@@ -1387,6 +1388,12 @@ namespace PlsqlDevAgent.Harness
             await Task.Delay(1200);
             await Js("document.getElementById('memoryList').closest('.setting').previousElementSibling.previousElementSibling.scrollIntoView()");
             await Task.Delay(300);
+            var collapsed = await Js("document.getElementById('memoryBox').open + '|' + document.getElementById('memorySummary').innerText");
+            await Js("document.getElementById('memorySummary').click()");
+            await Task.Delay(300);
+            var scrollBox = await Js("(() => { const s = getComputedStyle(document.getElementById('memoryList')); return s.overflowY + '|' + s.maxHeight; })()");
+            Check($"the saved entries are collapsed until opened ({collapsed}) and scroll inside a box ({scrollBox})",
+                collapsed == "false|Show 2 entries" && await Js("String(document.getElementById('memoryBox').open)") == "true" && scrollBox == "auto|280px");
             await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "memory-settings.png"));
             var list = await Js("document.getElementById('memoryList').innerText");
             Check("the settings list the entries with their kind: " + list.Replace("\n", " | "),
@@ -1477,6 +1484,216 @@ namespace PlsqlDevAgent.Harness
             Check("a permission question gets one nudge: the hidden choice is asked with ask_user, then the request goes on",
                 card && permText.Contains("asked whether to carry out the change") && MockLlmServer.MainRequests.Last().ToString().Contains("The user chose: Die vollständigsten (empfohlen)")
                 && permText.Contains("Erledigt mit der gewählten Regel."));
+        }
+
+        /// <summary>
+        /// 0.9.0, the user's list of open points: deleting the open chat, timeouts of tool calls, the layout of questions, the
+        /// memory filled without being asked, the status line with long texts, changed files at the end of a request, the
+        /// editor selection above the input box, where the agent writes to.
+        /// </summary>
+        private async Task Release090Checks()
+        {
+            // 1. deleting the open chat closes it: the view and the conversation are cleared and it is not saved again
+            await NewChat();
+            await SendAndWait("Answer briefly: CHAT-TO-DELETE");
+            bool savedBefore = ChatStore.List().Any(h => (h.Title ?? "").Contains("CHAT-TO-DELETE"));
+            await Js("document.getElementById('btnHistory').click()");
+            await Task.Delay(700);
+            await Js("window.confirm = () => true; [...document.querySelectorAll('#chatList .chatitem')].find(d => d.querySelector('.cur')).querySelector('button').click()");
+            await Task.Delay(900);
+            var view = await Js("document.querySelectorAll('#messages .msg.user').length + '|' + !!document.querySelector('#messages .empty')");
+            await Js("closeHistory()");
+            await SendAndWait("Answer briefly: AFTER-DELETE");
+            Check($"deleting the open chat clears the view ({view}) and the conversation, and it is not saved again",
+                savedBefore && view == "0|true" && !MockLlmServer.LastMessagesJson.Contains("CHAT-TO-DELETE")
+                && !ChatStore.List().Any(h => (h.Title ?? "").Contains("CHAT-TO-DELETE")));
+
+            // 2. timeouts: chosen by the model per call, otherwise the setting; waiting for the user does not count
+            var defaults = new AgentConfig();
+            int Seconds(string json) => ToolTimeouts.Seconds(Newtonsoft.Json.Linq.JObject.Parse(json), defaults);
+            Check("a call without timeout_seconds waits the default; the model's value stays between 5 s and the maximum",
+                Seconds("{}") == 300 && Seconds("{\"timeout_seconds\":120}") == 120 && Seconds("{\"timeout_seconds\":99999}") == 1800
+                && Seconds("{\"timeout_seconds\":1}") == 5 && Seconds("{\"timeout_seconds\":\"abc\"}") == 300
+                && ToolTimeouts.Seconds(new Newtonsoft.Json.Linq.JObject(), defaults, "run_subtask") == 1800);
+            var toolsJson = Newtonsoft.Json.Linq.JArray.Parse(MockLlmServer.LastRequestToolsJson);
+            bool Offers(string name) => toolsJson.Any(t => (string)t["function"]["name"] == name && t["function"]["parameters"]?["properties"]?["timeout_seconds"] != null);
+            Check("long-running tools offer timeout_seconds, quick ones do not; the system prompt says how to choose it",
+                Offers("run_query") && Offers("execute_sql") && Offers("run_subtask") && Offers("compile_plsql") && !Offers("get_editor_text") && !Offers("update_tasks")
+                && MockLlmServer.LastSystemPrompt.Contains("accept timeout_seconds") && MockLlmServer.LastSystemPrompt.Contains("Without it a call waits 300 s"));
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            await NewChat();
+            await SendAndWait("TOOL: run_query {\"sql\":\"select * from pda_hang\",\"timeout_seconds\":5}");
+            watch.Stop();
+            var timedOut = LastToolResult();
+            Check($"a call that runs longer than its timeout_seconds ends after it with a clear message ({watch.Elapsed.TotalSeconds:0.0} s): {timedOut}",
+                timedOut.StartsWith("Error: timed out – run_query did not finish within 5 s") && timedOut.Contains("Do not repeat it unchanged") && watch.Elapsed.TotalSeconds < 11);
+            await Task.Delay(2500); // the simulated query ends in the background
+
+            _ide.EstimateSeconds = 100;
+            await NewChat();
+            await SendAndWait("TOOL: run_query {\"sql\":\"select * from emp\",\"timeout_seconds\":30}");
+            _ide.EstimateSeconds = 1;
+            Check("a query Oracle estimates to take longer than its timeout is not started: " + LastToolResult(),
+                LastToolResult().StartsWith("Not executed: Oracle estimates about 100 s") && LastToolResult().Contains("more than the 30 s this call waits"));
+
+            await Js("clearInterval(window.__autoApprove)");
+            await NewChat();
+            await Submit("TOOL: execute_sql {\"sql\":\"begin null; end;\",\"timeout_seconds\":5}");
+            bool approvalCard = false;
+            for (int i = 0; i < 60 && !approvalCard; i++) { await Task.Delay(100); approvalCard = await Js("document.querySelector('.approval:not(.done):not(.rewind-card) button.primary') ? 'y' : 'n'") == "y"; }
+            await Task.Delay(6500); // longer than the timeout
+            await Js("document.querySelector('.approval:not(.done):not(.rewind-card) button.primary').click()");
+            await WaitIdle();
+            await Js(AutoApproveJs);
+            Check("the time spent waiting for the approval does not count toward the timeout: " + LastToolResult(),
+                approvalCard && !LastToolResult().Contains("timed out") && !LastToolResult().StartsWith("Error") && !LastToolResult().StartsWith("The user REJECTED"));
+
+            // 3. questions: the options one below the other, the question keeps its line breaks
+            await NewChat();
+            await Submit("TOOL: ask_user {\"question\":\"Two ways are possible.\\nWhich one should I take?\",\"options\":[\"The first way, with a longer explanation (recommended)\",\"The second way\"]}");
+            string layout = "";
+            for (int i = 0; i < 60 && layout.Length == 0; i++)
+            {
+                await Task.Delay(100);
+                layout = await Js("(() => { const c = document.querySelector('.approval.question:not(.done)'); if (!c) return ''; const b = c.querySelectorAll('button[data-i]'); " +
+                                  "return getComputedStyle(c.querySelector('.aactions')).flexDirection + '|' + (b[1].getBoundingClientRect().top >= b[0].getBoundingClientRect().bottom - 1) + '|' + c.querySelectorAll('.qtext br').length; })()");
+            }
+            await Task.Delay(800); // the card is armed after 0.7 s
+            await CaptureStatus("question-090.png");
+            await Js("document.querySelector('.approval.question:not(.done) button[data-i]').click()");
+            await WaitIdle();
+            Check($"a question lists its options one below the other and keeps its line breaks ({layout})",
+                layout == "column|true|1" && LastToolResult().StartsWith("The user chose: The first way"));
+
+            // 4. memory: the model is reminded to save without being asked
+            bool memoryBefore = AgentConfig.Load().MemoryEnabled;
+            _chat.ApplyConfigForTest(c => c.MemoryEnabled = true);
+            var wrongPreference = new[] { "Bei uns verwenden wir für Packages immer das Präfix PKG_", "From now on, write comments in German.", "Merk dir: Tests laufen mit utPLSQL", "Nein, nie mit SELECT *" }
+                .Where(s => !MemoryStore.StatesPreference(s))
+                .Concat(new[] { "Es geht immer noch nicht.", "Explain the code in the editor", "Warum ist die Abfrage so langsam?" }.Where(MemoryStore.StatesPreference)).ToList();
+            Check("preferences and corrections are recognized in German and English, other sentences are not" + (wrongPreference.Count > 0 ? ": " + string.Join(" / ", wrongPreference) : ""),
+                wrongPreference.Count == 0);
+            await NewChat();
+            await SendAndWait("Answer briefly: from now on always use explicit cursor names");
+            var withNote = MockLlmServer.LastUserContent;
+            await SendAndWait("Answer briefly: explain the package");
+            Check("a message that states a preference reminds the model of save_memory; other messages do not; the rules say to save without being asked",
+                withNote.Contains(MemoryStore.PreferenceNote) && !MockLlmServer.LastUserContent.Contains(MemoryStore.PreferenceNote)
+                && MockLlmServer.LastSystemPrompt.Contains("do not wait until the user asks you to remember something"));
+            await NewChat();
+            await SendAndWait("TOOL: get_editor_text {}\nTOOL: get_editor_text {}\nTOOL: get_editor_text {}\n" +
+                              "TOOL: update_tasks {\"tasks\":[{\"content\":\"Read\",\"status\":\"completed\"},{\"content\":\"Report\",\"status\":\"in_progress\"},{\"content\":\"Check\",\"status\":\"pending\"}]}\n" +
+                              "TOOL: get_editor_text {}\n" +
+                              "TOOL: update_tasks {\"tasks\":[{\"content\":\"Read\",\"status\":\"completed\"},{\"content\":\"Report\",\"status\":\"completed\"},{\"content\":\"Check\",\"status\":\"completed\"}]}");
+            int notes = System.Text.RegularExpressions.Regex.Matches(MockLlmServer.LastMessagesJson, "you are about to finish").Count;
+            var firstNoteAt = MockLlmServer.MainRequests.FindIndex(r => r.ToString().Contains("you are about to finish"));
+            Check($"a larger task gets one memory note when its task list is almost done ({notes} note(s))",
+                notes == 1 && firstNoteAt >= 0 && MockLlmServer.MainRequests[firstNoteAt].Last.ToString().Contains("update_tasks") == false);
+            _chat.ApplyConfigForTest(c => c.MemoryEnabled = memoryBefore);
+
+            // 6. the status line: a long text is cut, the step and the times stay visible
+            await NewChat();
+            await Js("onHost({ type: 'busy', value: true }); onHost({ type: 'assistant_start', id: 'h090' }); onHost({ type: 'assistant_end', id: 'h090' });" +
+                     "onHost({ type: 'tool_start', callId: 'hc090', name: 'run_query', summary: 'select ' + 'a_rather_long_column_name, '.repeat(40) + 'x from t', args: '{}' })");
+            await Task.Delay(1300);
+            var fit = await Js("(() => { const h = document.getElementById('hint').getBoundingClientRect(), t = document.querySelector('#hint .totals'), a = document.querySelector('#hint .act'); " +
+                               "const r = t.getBoundingClientRect(); return (r.right <= h.right + 1) + '|' + (t.scrollWidth <= t.clientWidth) + '|' + (a.scrollWidth > a.clientWidth) + '|' + t.textContent; })()");
+            await CaptureStatus("status-long.png");
+            await Js("onHost({ type: 'tool_end', callId: 'hc090', ok: true, result: 'ok' }); onHost({ type: 'busy', value: false })");
+            Check($"a long status text is cut, the step and the times stay visible ({fit})", fit.StartsWith("true|true|true|step 1"));
+
+            // 7. files the request created or changed that are not open in PL/SQL Developer: listed at the end with Open buttons
+            var workspaceBefore = AgentConfig.Load().WorkspaceDir;
+            var project = Path.Combine(Path.GetTempPath(), "plsqldevagent-harness-data", "project090");
+            if (Directory.Exists(project)) Directory.Delete(project, true);
+            Directory.CreateDirectory(project);
+            File.WriteAllText(Path.Combine(project, "existing.sql"), "select 1 from dual;\r\n");
+            try
+            {
+                _chat.ApplyConfigForTest(c => c.WorkspaceDir = project);
+                await NewChat();
+                // plain scripts: a file with a CREATE statement of a database object would make the plug-in ask where changes go
+                await SendAndWait("TOOL: write_file {\"path\":\"sql/new_report.sql\",\"content\":\"select count(*) from emp;\\n\"}\n" +
+                                  "TOOL: edit_file {\"path\":\"existing.sql\",\"old_string\":\"select 1\",\"new_string\":\"select 2\"}");
+                var card = await Js("(() => { const c = [...document.querySelectorAll('.filesum')].pop(); return c ? c.innerText : ''; })()");
+                await CaptureStatus("files-090.png");
+                Check($"at the end the request lists the files it created or changed that are not open, with Open buttons ({card.Replace("\n", " | ")})",
+                    card.Contains(@"sql\new_report.sql") && card.Contains("new") && card.Contains("existing.sql") && card.Contains("Open all")
+                    && await Js("document.querySelectorAll('.filesum').length") == "1");
+                await Js("[...document.querySelectorAll('.filesum')].pop().querySelector('.frow button').click()");
+                await Task.Delay(800);
+                await Js("send({ type: 'open_file', path: 'C:\\\\Windows\\\\win.ini' })");
+                await Task.Delay(800);
+                System.Collections.Generic.List<string> opened;
+                lock (_ide.OpenedFiles) opened = _ide.OpenedFiles.ToList();
+                Check("Open opens the file in the IDE; a file outside the project folder is refused",
+                    opened.Any(p => p.EndsWith(@"sql\new_report.sql", StringComparison.OrdinalIgnoreCase)) && !opened.Any(p => p.EndsWith("win.ini", StringComparison.OrdinalIgnoreCase))
+                    && (await Js("document.getElementById('messages').innerText")).Contains("cannot be opened"));
+                await SendAndWait("TOOL: edit_file {\"path\":\"sql/new_report.sql\",\"old_string\":\"from emp;\",\"new_string\":\"from emp; -- changed\"}");
+                Check("a file that is open in the IDE is not listed", await Js("document.querySelectorAll('.filesum').length") == "1"
+                    && File.ReadAllText(Path.Combine(project, "sql", "new_report.sql")).Contains("-- changed"));
+            }
+            finally
+            {
+                _chat.ApplyConfigForTest(c => c.WorkspaceDir = workspaceBefore);
+            }
+
+            // 8. text selected in the editor: "Lines 2–4 selected" above the input box, sent with the message
+            Check("the selected lines are located near the cursor when the text occurs twice",
+                PlsqlDevAgent.Util.EditorText.LocateSelection("a\nb\nc\na\nb\n", "a\nb", 5, 2, out var s1, out var e1) && s1 == 4 && e1 == 5);
+            await NewChat();
+            Editor.Text = SampleCode;
+            int from = Editor.Text.IndexOf("  procedure list_emps", StringComparison.Ordinal);
+            int to = Editor.Text.IndexOf("    for r in", StringComparison.Ordinal) + "    for r in".Length;
+            Editor.Select(from, to - from);
+            Func<Task<string>> selChip = () => Js("document.getElementById('selChip').className.includes('hidden') ? '' : document.getElementById('selChip').innerText");
+            string chip = "";
+            for (int i = 0; i < 30 && chip.Length == 0; i++) { await Task.Delay(100); chip = await selChip(); }
+            await CaptureStatus("selection-090.png");
+            await SendAndWait("Answer briefly: explain the selection");
+            var content = MockLlmServer.LastUserContent;
+            var bubble = await Js("[...document.querySelectorAll('.msg.user')].pop().innerText");
+            var chipAfter = await selChip();
+            Check($"selected lines are shown above the input ({chip}) and go with the message ({bubble.Replace("\n", " ")}); then the chip hides",
+                chip == "Lines 2–4 selected" && content.Contains("kind=\"selection\"") && content.Contains("lines 2-4") && content.Contains("procedure list_emps")
+                && bubble.Contains("Lines 2–4") && bubble.Contains("selection in Program window") && chipAfter == "");
+            int begin = Editor.Text.IndexOf("  begin", StringComparison.Ordinal);
+            Editor.Select(begin, "  begin".Length);
+            chip = "";
+            for (int i = 0; i < 30 && chip.Length == 0; i++) { await Task.Delay(100); chip = await selChip(); }
+            await Js("document.getElementById('selChip').click()");
+            var crossed = await Js("document.getElementById('selChip').className");
+            await SendAndWait("Answer briefly: without the selection");
+            Check($"a new selection shows again ({chip}); crossed out ({crossed}) it is not sent",
+                chip == "Line 3 selected" && crossed.Contains("excluded") && !MockLlmServer.LastUserContent.Contains("kind=\"selection\""));
+            Editor.Select(0, 0);
+            await Task.Delay(1000);
+            Check("without a selection there is no chip", await selChip() == "");
+
+            // 9. where the agent writes to: from the arguments while the model writes them, and in the tool line
+            Check("the target of a tool call is read from its incomplete arguments",
+                WriteTargets.FromPartialArguments("write_file", "{\"path\":\"sql/a.sql\",\"content\":\"crea", null) == "sql/a.sql"
+                && WriteTargets.FromPartialArguments("write_file", "{\"path\":\"sql/a", null) == null
+                && WriteTargets.FromPartialArguments("compile_plsql", "{\"source\":\"CREATE OR REPLACE PACKAGE BODY scott.emp_api IS\\n  proc", null) == "PACKAGE BODY SCOTT.EMP_API"
+                && WriteTargets.FromPartialArguments("execute_sql", "{\"sql\":\"update emp set sal", null) == "UPDATE EMP"
+                && WriteTargets.FromPartialArguments("edit_object_source", "{\"name\":\"EMP_API\",\"object_type\":\"package body\",\"edits\":[", null) == "PACKAGE BODY EMP_API"
+                && WriteTargets.FromPartialArguments("edit_editor", "{\"old_string\":\"x", "Program window (PACKAGE BODY SCOTT.EMP_API)") == "Program window (PACKAGE BODY SCOTT.EMP_API)");
+            await NewChat();
+            Editor.Text = SampleCode;
+            await Js("window.__tw = []; if (!window.__twHooked) { window.__twHooked = true; const o = onHost; onHost = m => { if (m && m.type === 'tool_writing') window.__tw.push(m.name + ' -> ' + (m.target || '') + ' | ' + m.chars); return o(m); }; }");
+            await SendAndWait("TOOL: edit_editor {\"old_string\":\"dbms_output.put_line(r.ename);\",\"new_string\":\"dbms_output.put_line(r.ename || ' ' || r.sal);\"}");
+            var writing = await Js("window.__tw.join(' / ')");
+            var toolLine = await Js("[...document.querySelectorAll('.tool .tsum')].map(x => x.innerText).join(' / ')");
+            Check($"while the model writes a call the status knows where it writes to ({writing}); the tool line names the window ({toolLine})",
+                writing.Contains("edit_editor -> Program window (PACKAGE BODY SCOTT.EMP_API)") && toolLine.Contains("Program window (PACKAGE BODY SCOTT.EMP_API)")
+                && Editor.Text.Contains("r.ename || ' ' || r.sal"));
+            Editor.Text = SampleCode;
+        }
+
+        private async Task CaptureStatus(string name)
+        {
+            try { await _chat.CapturePageAsync(Path.Combine(_autoTestDir, name)); } catch { }
         }
 
         /// <summary>/skill: list, start, pull from the skill sources when missing, not found, install from an address.</summary>

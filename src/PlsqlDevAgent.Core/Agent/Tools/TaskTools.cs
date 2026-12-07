@@ -121,13 +121,15 @@ namespace PlsqlDevAgent.Agent.Tools
             "always better than ending your answer with a question. Use it for real decisions: which of two ways to implement " +
             "something, which of several matching objects is meant, which rows to keep when data would be lost, whether related " +
             "code should change too. Put your recommendation first and say why in the question. Not for confirming single " +
-            "changes (they are shown for approval anyway) and not for things you can find out with a tool.";
+            "changes (they are shown for approval anyway) and not for things you can find out with a tool. One decision per " +
+            "call: for several independent decisions call ask_user once for each (several calls in one response are asked one " +
+            "after the other).";
         public override JObject Parameters => new JObject
         {
             ["type"] = "object",
             ["properties"] = new JObject
             {
-                ["question"] = new JObject { ["type"] = "string", ["description"] = "The question, short and in the user's language." },
+                ["question"] = new JObject { ["type"] = "string", ["description"] = "The question, short and in the user's language. Separate the background from the question with a line break (Markdown is shown)." },
                 ["options"] = new JObject
                 {
                     ["type"] = "array",
