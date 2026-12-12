@@ -805,6 +805,7 @@ namespace PlsqlDevAgent.Agent.Tools
             Opt("keep_settings", "boolean", "Default true. false: compile with the compiler settings of your session instead " +
                 "(only after you changed them on purpose, e.g. ALTER SESSION SET PLSQL_CCFLAGS)."));
         public override bool Mutating => true;
+        public override bool ChangesDatabase => true;
 
         public override string Summarize(JObject args)
         {
@@ -1073,6 +1074,7 @@ namespace PlsqlDevAgent.Agent.Tools
             ["required"] = new JArray("name", "edits"),
         };
         public override bool Mutating => true;
+        public override bool ChangesDatabase => true;
 
         public override string Summarize(JObject args)
         {
@@ -1179,6 +1181,7 @@ namespace PlsqlDevAgent.Agent.Tools
             Req("sql", "string", "The statement or PL/SQL block."),
             Opt("purpose", "string", "Short explanation shown to the user in the approval dialog."));
         public override bool Mutating => true;
+        public override bool ChangesDatabase => true;
         public override string Summarize(JObject args) => RunQueryTool.OneLine(Str(args, "sql"));
 
         private static readonly Regex DropRegex = new Regex(

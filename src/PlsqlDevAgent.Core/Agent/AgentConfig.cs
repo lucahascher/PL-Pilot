@@ -118,6 +118,11 @@ namespace PlsqlDevAgent.Agent
         /// <summary>Save the current database source before the agent replaces or drops a PL/SQL unit or view.</summary>
         public bool BackupBeforeChanges { get; set; } = true;
         public bool SeparateSession { get; set; } = true;
+        /// <summary>
+        /// Without a session of its own (PL/SQL Developer's single session mode, or SeparateSession off) the agent does not
+        /// change the database: its DDL would commit the user's open transaction. True allows it anyway.
+        /// </summary>
+        public bool AllowChangesInMainSession { get; set; } = false;
         /// <summary>Queries use the DBA_ data dictionary views instead of ALL_ (company policy of some DBA teams).</summary>
         public bool UseDbaViews { get; set; } = false;
         /// <summary>

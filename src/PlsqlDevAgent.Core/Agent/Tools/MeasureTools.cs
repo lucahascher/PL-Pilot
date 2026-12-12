@@ -119,7 +119,7 @@ namespace PlsqlDevAgent.Agent.Tools
 
             if (changesData)
             {
-                var blocked = ctx.ChangeBlockedReason();
+                var blocked = ctx.DatabaseChangeBlockedReason();
                 if (blocked != null)
                     return $"Not executed: {blocked}. measure_sql would run the INSERT/UPDATE/DELETE/MERGE (and roll it back). Use explain_plan for the estimated plan.";
                 if (!ctx.Config.AutoApproveSql || sensitive != null)

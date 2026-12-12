@@ -29,10 +29,21 @@ namespace PlsqlDevAgent.Agent
         public string MatchedName;
         public bool ReadOnly => Mode == GuardMode.ReadOnlySetting || Mode == GuardMode.Protected || Mode == GuardMode.Locked;
 
+        /// <summary>
+        /// The agent has no database session of its own (PL/SQL Developer's session mode, or the setting "Separate session" is
+        /// off): it must not change the database, because DDL would commit the user's open transaction and a rollback would
+        /// undo the user's own changes. Reading, editor and file edits stay possible. Set by the agent session.
+        /// </summary>
+        public bool SharedSession;
+
         private string Matched => string.IsNullOrEmpty(MatchedName) || MatchedName == Connection ? "" : $", matched by the name {MatchedName}";
 
         public string Describe()
         {
+            if (SharedSession && !ReadOnly)
+                return "NOT ALLOWED TO CHANGE THE DATABASE: it has no database session of its own here, its statements would run in the user's " +
+                       "PL/SQL Developer session (DDL would commit the user's open transaction). Reading the database and editor and file " +
+                       "edits work as usual" + (Mode == GuardMode.ProtectedOverridden ? $"; CAUTION: {Connection} is a protected connection the user unlocked" : "");
             switch (Mode)
             {
                 case GuardMode.ReadOnlySetting: return "READ-ONLY (read-only mode is enabled in the settings)";

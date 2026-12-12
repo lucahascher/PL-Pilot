@@ -8,6 +8,7 @@ using Newtonsoft.Json;
 using PlsqlDevAgent.Agent;
 using PlsqlDevAgent.Agent.Mcp;
 using PlsqlDevAgent.Agent.Tools;
+using PlsqlDevAgent.Ide;
 using PlsqlDevAgent.UI;
 
 namespace PlsqlDevAgent.Harness
@@ -198,7 +199,7 @@ namespace PlsqlDevAgent.Harness
                     if (!string.IsNullOrEmpty(only))
                         await (Task)GetType().GetMethod(only, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(this, null);
                     else if (PlsqlDevAgent.Util.L.German) await GermanChecks();
-                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); }
+                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); await Release0100Checks(); }
                 }
 
                 var transcript = await chat.ExecuteScriptAsync("document.getElementById('messages').innerText");
@@ -400,7 +401,16 @@ namespace PlsqlDevAgent.Harness
             for (int i = 0; i < 50 && !status.Contains("Connected"); i++) { await Task.Delay(200); status = await Js("document.querySelector('#mcpList .mcp-status').textContent"); }
             Check("Test in the settings connects: " + status, status.Contains("Connected: Tickets (mock) 1.0 (Streamable HTTP, protocol 2025-06-18), 6 tool(s)"));
             var modes = await Js("[...document.querySelectorAll('#mcpList .trow')].map(r => r.dataset.tool + '=' + r.querySelector('select').value).join(',')");
-            Check("tool modes default to the server's hints: " + modes, modes.Contains("get_ticket=read") && modes.Contains("update_ticket=write") && modes.Contains("delete_ticket=write"));
+            // a server the user adds: every tool starts off (the server's hint is shown next to it); here set to the hints
+            var hints = await Js("[...document.querySelectorAll('#mcpList .trow')].map(r => r.dataset.tool + ':' + r.querySelector('.tn').innerText.replace(/\\n/g, ' ')).join(',')");
+            var status0 = await Js("document.querySelector('#mcpList .mcp-status').textContent");
+            Check("tools of a newly added server start off, with the server's hint shown: " + modes,
+                modes.Contains("get_ticket=off") && modes.Contains("update_ticket=off") && modes.Contains("delete_ticket=off") && !modes.Contains("=read") && !modes.Contains("=write")
+                && hints.Contains("server: read-only") && hints.Contains("server: changes data") && status0.Contains("All tools are off"));
+            await Js("[...document.querySelectorAll('#mcpList .trow')].forEach(r => { const st = mcpState[r.closest('.mcp-server').dataset.uid]; " +
+                     "r.querySelector('select').value = st.tools.find(x => x.name === r.dataset.tool).defaultMode; })");
+            modes = await Js("[...document.querySelectorAll('#mcpList .trow')].map(r => r.dataset.tool + '=' + r.querySelector('select').value).join(',')");
+            Check("switched on as the server suggests: " + modes, modes.Contains("get_ticket=read") && modes.Contains("update_ticket=write") && modes.Contains("delete_ticket=write"));
             await Js("document.querySelector('#settingsBody h4:nth-of-type(4)').scrollIntoView()");
             await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "mcp-settings.png")); // works off-screen too
             await Js("document.querySelector('#mcpList .trow[data-tool=\"delete_ticket\"] select').value = 'off'; document.getElementById('btnSaveSettings').click();");
@@ -1485,6 +1495,227 @@ namespace PlsqlDevAgent.Harness
                 card && permText.Contains("asked whether to carry out the change") && MockLlmServer.MainRequests.Last().ToString().Contains("The user chose: Die vollständigsten (empfohlen)")
                 && permText.Contains("Erledigt mit der gewählten Regel."));
         }
+
+        /// <summary>
+        /// 0.10.0, the company's review and the user's points: approvals bound to the connection (and guard and mode) they were
+        /// shown for, no database changes without a session of the agent's own, the mode switch during a request, typed answers
+        /// to the "database or local files" question, no "shall I carry out the plan?" in plan mode, MCP servers the user adds
+        /// start with their tools off, links in the project folder are not followed.
+        /// </summary>
+        private async Task Release0100Checks()
+        {
+            _chat.ApplyConfigForTest(c => { c.WorkspaceDir = ""; c.AutoApproveSql = false; c.AutoApproveEditorEdits = false; });
+            var editorStart = Editor.Text = SampleCode;
+
+            // 1. a connection change withdraws an open database approval; nothing runs in the new connection
+            await Js("clearInterval(window.__autoApprove)");
+            await NewChat();
+            int before = ExecutedCount();
+            await Submit("TOOL: execute_sql {\"sql\":\"update emp set sal = sal where empno = 7369\"}");
+            bool card = await WaitForCard();
+            MockIde.DatabaseName = "XEPDB2";
+            Plugin.Instance.OnConnectionChange();
+            await WaitIdle();
+            var withdrawn = LastToolResult();
+            bool cardGone = await Js("document.querySelector('.approval:not(.done):not(.rewind-card) button.primary') ? 'open' : 'gone'") == "gone";
+            Check($"connection change while a database approval is open: the card is withdrawn, nothing runs ({withdrawn})",
+                card && cardGone && withdrawn.StartsWith("Not executed: the database connection changed while the approval was open")
+                && !ExecutedSince(before).Any(s => s.Contains("7369")));
+            MockIde.DatabaseName = "XEPDB1";
+            Plugin.Instance.OnConnectionChange();
+
+            // the statements of a change are pinned to the session it was checked for (also one that waited for the SQL thread)
+            int epoch = _ide.SessionEpoch;
+            _ide.ResetSession();
+            var pinned = await Task.Run(() =>
+            {
+                IdeCancellation.ConnectionPin = epoch;
+                try { _ide.Execute("update emp set sal = sal"); return "executed"; }
+                catch (IdeException ex) { return ex.Message; }
+            });
+            Check("a statement of a change started before a connection change is refused: " + pinned, pinned.StartsWith("Not executed: the database connection changed"));
+
+            // 2. the guard is checked again after Allow: the user locked the connection while the card was open
+            await NewChat();
+            before = ExecutedCount();
+            await Submit("TOOL: execute_sql {\"sql\":\"update emp set sal = sal where empno = 7499\"}");
+            card = await WaitForCard();
+            await Js("document.getElementById('guard').click()"); // lock
+            await Task.Delay(900); // cards ignore clicks in their first moment
+            await Js("document.querySelector('.approval:not(.done):not(.rewind-card) button.primary').click()");
+            await WaitIdle();
+            var locked = LastToolResult();
+            Check($"approved, but the connection was locked meanwhile: not executed ({locked})",
+                card && locked.StartsWith("Not executed: the agent is now READ-ONLY") && !ExecutedSince(before).Any(s => s.Contains("7499")));
+            await Js("document.getElementById('guard').click()"); // unlock again
+            await Task.Delay(400);
+
+            // 3. switching to Plan while a change waits for approval withdraws it; the model is told and loses the changing tools
+            await NewChat();
+            await Submit("TOOL: edit_editor {\"old_string\":\"list_emps\",\"new_string\":\"list_emps_x\",\"replace_all\":true}");
+            card = await WaitForCard();
+            await Js("document.getElementById('btnMode').click()"); // Plan, during the request
+            await WaitIdle();
+            var planResult = (string)Newtonsoft.Json.Linq.JArray.Parse(MockLlmServer.LastMessagesJson)
+                .LastOrDefault(m => (string)m["role"] == "tool")?["content"] ?? "";
+            var notices = await Js("Array.from(document.querySelectorAll('.notice')).map(n => n.innerText).join(' | ')");
+            Check($"switched to Plan while an edit waited for approval: withdrawn, editor unchanged, notice ({planResult.Substring(0, Math.Min(90, planResult.Length))})",
+                card && planResult.StartsWith("Not executed: the user switched to PLAN MODE") && Editor.Text == editorStart
+                && notices.Contains("Plan mode: the agent makes no further changes"));
+            Check("the model is told about the switch and gets no changing tools any more",
+                MockLlmServer.LastMessagesJson.Contains("From now on change nothing") && !MockLlmServer.LastTools.Contains("edit_editor")
+                && MockLlmServer.LastTools.Contains("get_editor_text"));
+            Check("the end of the request offers Execute plan", (await Js("(document.querySelector('.endbar button.primary') || {}).innerText || ''")).Contains("Execute plan"));
+            await Js("document.getElementById('btnMode').click()"); // back to Agent (idle: only the page)
+
+            // 4. a switch between two steps (no card open): the next step has no changing tools; and back to Agent mid-request
+            await Js(AutoApproveJs);
+            await NewChat();
+            await Submit("SLOWMODEL\nTOOL: get_editor_text {}\nTOOL: edit_editor {\"old_string\":\"list_emps\",\"new_string\":\"list_emps_y\",\"replace_all\":true}");
+            await Task.Delay(500);
+            await Js("document.getElementById('btnMode').click()"); // Plan during the first model turn
+            await WaitIdle();
+            var refused = LastToolResult();
+            Check($"switched to Plan between steps: the next change is not made ({refused})",
+                refused.StartsWith("Error: 'edit_editor' is not available now") && Editor.Text == editorStart);
+            await NewChat();
+            await Submit("SLOWMODEL\nTOOL: get_editor_text {}\nTOOL: edit_editor {\"old_string\":\"list_emps\",\"new_string\":\"list_emps_z\",\"replace_all\":true}");
+            await Task.Delay(500);
+            await Js("document.getElementById('btnMode').click()"); // Agent during a plan request
+            await WaitIdle();
+            Check("switched to Agent during a plan request: the change is made (" + LastToolResult().Substring(0, Math.Min(60, LastToolResult().Length)) + ")",
+                Editor.Text.Contains("list_emps_z") && MockLlmServer.LastMessagesJson.Contains("switched to AGENT MODE while you were working"));
+            Editor.Text = editorStart;
+            Check("mode is Agent again", (await Js("document.getElementById('btnMode').innerText")).Contains("Agent"));
+
+            // 5. without a session of its own the agent does not change the database (it would share the user's transaction)
+            _ide.UsesOwnSession = false;
+            await NewChat();
+            await SendAndWait("Answer briefly: SHARED-SESSION");
+            Check("no own session: no tools that change the database; reading and editor tools stay; the model is told why",
+                !OfferedNow("execute_sql") && !OfferedNow("compile_plsql") && !OfferedNow("edit_object_source")
+                && !OfferedNow("run_unit_tests") && !OfferedNow("recompile_invalid")
+                && OfferedNow("edit_editor") && OfferedNow("run_query")
+                && MockLlmServer.LastUserContent.Contains("NOT ALLOWED TO CHANGE THE DATABASE"));
+            before = ExecutedCount();
+            await SendAndWait("TOOL: measure_sql {\"sql\":\"update emp set sal = sal\"}");
+            Check("measure_sql does not run (and roll back) DML in the user's session: " + LastToolResult(),
+                LastToolResult().StartsWith("Not executed: the agent is NOT ALLOWED TO CHANGE THE DATABASE") && !ExecutedSince(before).Any(s => s.ToLowerInvariant().Contains("rollback")));
+            Plugin.Instance.OnWindowChange();
+            await Task.Delay(500);
+            var badge = await Js("document.getElementById('guard').innerText");
+            Check("the header badge shows it: " + badge, badge.Contains("No DB changes"));
+            _chat.ApplyConfigForTest(c => c.AllowChangesInMainSession = true);
+            await SendAndWait("Answer briefly: SHARED-ALLOWED");
+            Check("the setting \"Database changes in the main session\" allows them", OfferedNow("execute_sql"));
+            _chat.ApplyConfigForTest(c => c.AllowChangesInMainSession = false);
+            _ide.UsesOwnSession = true;
+            Plugin.Instance.OnWindowChange();
+
+            // 6. plan mode: asking whether to carry out the plan is refused (the Execute plan button does that)
+            await Js("document.getElementById('btnMode').click()"); // Plan
+            await NewChat();
+            await SendAndWait("TOOL: ask_user {\"question\":\"Der Plan steht. Soll ich den Plan jetzt umsetzen?\",\"options\":[\"Ja, umsetzen\",\"Nein\"]}");
+            Check("plan mode: \"shall I carry out the plan?\" is not asked: " + LastToolResult(),
+                LastToolResult().StartsWith("Not asked: in PLAN MODE") && await Js("document.querySelectorAll('.approval.question:not(.done)').length") == "0");
+            await Js("document.getElementById('btnMode').click()"); // Agent
+            Check("the plan mode rule no longer tells the model to ask for approval",
+                MockLlmServer.LastSystemPrompt.Contains("Do not ask whether you should carry it out") && !MockLlmServer.LastSystemPrompt.Contains("ask the user to approve it"));
+            Check("questions about carrying out the plan are recognized, real decisions are not",
+                AgentSession.AsksToExecutePlan("Shall I implement these changes now?") && AgentSession.AsksToExecutePlan("Soll ich fortfahren?")
+                && AgentSession.AsksToExecutePlan("Soll ich die Änderungen jetzt durchführen?") && AgentSession.AsksToExecutePlan("Do you want me to execute the plan?")
+                && !AgentSession.AsksToExecutePlan("Which of the two indexes should the plan use?")
+                && !AgentSession.AsksToExecutePlan("Soll die Prüfung im Trigger oder im Package erfolgen?"));
+
+            // 7. the "database or local files" question: a typed answer is kept for the chat instead of asking again and again
+            var dir = Path.Combine(Path.GetTempPath(), "plsqldevagent-harness-data", "project-0100");
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            Directory.CreateDirectory(Path.Combine(dir, @"SCOTT\packages"));
+            File.WriteAllText(Path.Combine(dir, @"SCOTT\packages\emp_api.pkb"), "-- body of EMP_API\r\n" + SampleCode.TrimEnd() + "\r\n/\r\n");
+            _chat.ApplyConfigForTest(c => c.WorkspaceDir = dir);
+            async Task<bool> AnswerInCard(string text)
+            {
+                bool shown = false;
+                for (int i = 0; i < 80 && !shown; i++) { await Task.Delay(100); shown = await Js("document.querySelector('.approval.question:not(.done) input') ? 'y' : 'n'") == "y"; }
+                await Task.Delay(900); // the card ignores keys in its first moment
+                await Js("(() => { const i = document.querySelector('.approval.question:not(.done) input'); i.value = " + JsonConvert.SerializeObject(text) +
+                         "; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()");
+                return shown;
+            }
+            const string compileBody = "TOOL: compile_plsql {\"source\":\"create or replace package body emp_api is\\nend emp_api;\"}";
+            await NewChat();
+            await Submit(compileBody + "\n" + compileBody);
+            bool asked = await AnswerInCard("Bitte nur die lokale Datei anpassen, die Datenbank bleibt wie sie ist");
+            await WaitIdle();
+            var toolResults = Newtonsoft.Json.Linq.JArray.Parse(MockLlmServer.LastMessagesJson).Where(m => (string)m["role"] == "tool").Select(m => (string)m["content"]).ToList();
+            var chip = await Js("document.getElementById('targetChip').innerText");
+            int questions = int.Parse(await Js("document.querySelectorAll('.approval.question').length"));
+            Check($"a typed answer is kept for the chat: the next change is not asked again ({questions} question(s), chip: {chip})",
+                asked && toolResults.Count == 2 && toolResults[0].StartsWith("Nothing was changed yet. Asked whether to change the database or the local files, the user answered in their own words: \"Bitte nur die lokale Datei")
+                && toolResults[1].Contains("The user's instruction for objects that also have local files") && questions == 1 && chip.Contains("as you said"));
+            await SendAndWait("Answer briefly: NOTE?");
+            Check("the instruction is noted for the model in the next request", MockLlmServer.LastUserContent.Contains("as the user said in their own words"));
+            await Js("document.getElementById('targetChip').click()");
+            await Task.Delay(500);
+            await Submit(compileBody);
+            asked = await AnswerInCard("lokal");
+            await WaitIdle();
+            Check("a short typed answer counts as the option it names: " + LastToolResult().Substring(0, Math.Min(80, LastToolResult().Length)),
+                asked && LastToolResult().StartsWith("Not done: the user wants changes of objects that have local source files made in the local files only"));
+
+            // 8. links in the project folder are not followed by the file tools
+            var ws = Path.Combine(Path.GetTempPath(), "plsqldevagent-harness-data", "ws-links");
+            var outside = Path.Combine(Path.GetTempPath(), "plsqldevagent-harness-data", "outside-secret");
+            var link = Path.Combine(ws, "link");
+            if (Directory.Exists(link)) Directory.Delete(link);
+            if (Directory.Exists(ws)) Directory.Delete(ws, true);
+            Directory.CreateDirectory(ws);
+            Directory.CreateDirectory(outside);
+            File.WriteAllText(Path.Combine(outside, "secret.txt"), "SECRET-OUTSIDE");
+            File.WriteAllText(Path.Combine(ws, "readme.txt"), "inside");
+            using (var mk = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{outside}\"") { CreateNoWindow = true, UseShellExecute = false }))
+                mk.WaitForExit();
+            bool junction = Directory.Exists(link) && (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0;
+            _chat.ApplyConfigForTest(c => c.WorkspaceDir = ws);
+            await NewChat();
+            await SendAndWait("TOOL: read_file {\"path\":\"link/secret.txt\"}");
+            var linkRead = LastToolResult();
+            await SendAndWait("TOOL: list_files {}");
+            var listing = LastToolResult();
+            await SendAndWait("TOOL: search_files {\"regex\":\"SECRET-OUTSIDE\"}");
+            var search = LastToolResult();
+            Check($"a junction in the project folder is not followed: read refused, not listed, not searched ({linkRead.Substring(0, Math.Min(90, linkRead.Length))})",
+                junction && linkRead.Contains("goes through a link") && !linkRead.Contains("SECRET-OUTSIDE")
+                && listing.Contains("readme.txt") && !listing.Contains("secret.txt") && !search.Contains("SECRET-OUTSIDE"));
+            _chat.ApplyConfigForTest(c => c.WorkspaceDir = "");
+            if (Directory.Exists(link)) Directory.Delete(link);
+
+            // 9. an MCP server the user added offers no tool until the user switches it on
+            if (Mcp != null)
+            {
+                var fresh = McpServer("fresh", "/mcp", "Authorization: Bearer harness-token");
+                fresh.NewToolsOff = true;
+                _chat.ApplyConfigForTest(c => c.McpServers = new System.Collections.Generic.List<McpServerConfig> { fresh });
+                await NewChat();
+                await SendAndWait("Answer briefly: NEW-MCP-SERVER");
+                var offeredBefore = OfferedNames().Count(t => t.StartsWith("fresh__"));
+                fresh = fresh.Copy();
+                fresh.Tools["get_ticket"] = McpServerConfig.Read;
+                _chat.ApplyConfigForTest(c => c.McpServers = new System.Collections.Generic.List<McpServerConfig> { fresh });
+                await NewChat();
+                await SendAndWait("Answer briefly: NEW-MCP-SERVER-2");
+                Check($"a server the user added: no tool until switched on ({offeredBefore}), then only that one",
+                    offeredBefore == 0 && OfferedNow("fresh__get_ticket") && OfferedNames().Count(t => t.StartsWith("fresh__")) == 1);
+                _chat.ApplyConfigForTest(c => c.McpServers = new System.Collections.Generic.List<McpServerConfig>());
+            }
+        }
+
+        /// <summary>Tool names offered in the most recent main-agent request (any request, not only scripted flows).</summary>
+        private static System.Collections.Generic.List<string> OfferedNames() =>
+            (string.IsNullOrEmpty(MockLlmServer.LastRequestToolsJson) ? new Newtonsoft.Json.Linq.JArray() : Newtonsoft.Json.Linq.JArray.Parse(MockLlmServer.LastRequestToolsJson))
+                .Select(t => (string)t["function"]["name"]).ToList();
+
+        private static bool OfferedNow(string name) => OfferedNames().Contains(name);
 
         /// <summary>
         /// 0.9.0, the user's list of open points: deleting the open chat, timeouts of tool calls, the layout of questions, the

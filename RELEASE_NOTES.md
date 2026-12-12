@@ -1,5 +1,57 @@
 # PL/Pilot – Release Notes
 
+## 0.10.0 – 2026-12-12
+
+Findings of a company security review, three points from daily use, a build that needs only the .NET SDK, and an SBOM.
+
+### Security
+
+- **Approvals belong to the connection they were shown for.** Before, an approval card showed the current connection,
+  but after *Allow* the statement ran without checking it again – a card shown for one database could run in another
+  after a connection change, even on a protected connection. Now:
+  - a connection change withdraws open database approval cards; the agent is told and asks you how to go on;
+  - every tool call that changes something is pinned to the session it was checked for: after a connection change none
+    of its statements runs, also not one that was approved and still waited for the agent's session;
+  - after *Allow* the production guard and the mode are checked again (a connection you locked or a protected one you
+    switched to, or a switch to Plan mode, stops the change).
+- **No database changes without a session of the agent's own.** When PL/SQL Developer gives the agent no session of its
+  own (session mode *Single session*, or the setting *Separate session* off), its statements run in your session: a DDL
+  statement of the agent would commit your open changes. The agent now only reads the database there – no
+  `execute_sql`, `compile_plsql`, `edit_object_source`, `recompile_invalid`, `run_unit_tests`, `restore_backup`, and no
+  `measure_sql` of DML (it rolls back afterwards, which in your session could also undo your own uncommitted work).
+  Editor and file edits work as before. The chat explains it once, the header badge shows *No DB changes*, and the new
+  setting *Database changes in the main session* (Safety, off by default) allows it anyway.
+- **MCP servers you add start with every tool off.** You switch on the tools the agent may use (*Read* or *Changes
+  data*); the server's own hint is shown next to each tool. Team servers (`mcp.json`) and servers configured before
+  keep following the server's hints for tools without a mode.
+- **The file tools do not follow links.** A path through a junction or symbolic link inside the project folder is
+  refused, and listing, searching and the object index skip links – so the file tools cannot reach folders outside the
+  project folder. Other reparse points (OneDrive placeholders) are ordinary files.
+
+### Changed
+
+- **Switching Agent / Plan while the agent works takes effect.** Before, the switch only applied to the next message: a
+  request started in Agent mode kept changing things after you switched to Plan. Now the running request follows from
+  its next step: in Plan mode the changing tools are gone, open approval cards for changes are withdrawn and the model
+  is told to finish with a plan; switched to Agent mode it may carry out the changes. *Execute plan* is offered at the end.
+- **No more "shall I carry out the plan?" in Plan mode.** The plan mode rule told the model to ask you to approve the
+  plan, and an answer to that question could not switch the mode. The rule now says the *Execute plan* button does
+  that; an `ask_user` question whether to carry out the plan is not shown (the model is told to end with the plan).
+  Real decisions the plan depends on are still asked.
+- **Typed answers to "database or local files?"** Typing into the question's answer box made the question come back with
+  every change. Now a short answer ("lokal", "Datenbank", "beide", "db") counts as that option, and a longer one is kept
+  as your instruction for the rest of the chat: shown above the input (*Changes: as you said: "…"*), noted for the
+  model in every request, and not asked again until you click the chip.
+
+### Build
+
+- **`build.ps1 -ShimFrom`** reuses a prebuilt native loader (`PlsqlDevAgent.dll` from a release zip, an installed
+  plug-in or a file), so a build needs only the .NET SDK – no Visual Studio Build Tools. The loader's C++ code has not
+  changed since the first release. Without the C++ tools and without `-ShimFrom` the build says how to go on.
+- **SBOM:** every build writes a CycloneDX 1.5 SBOM, `dist\PLPilot.cdx.json` (also in the zip), for OWASP
+  Dependency-Track: PL/Pilot's DLLs with SHA-256 hashes, the NuGet packages with package URLs, SHA-512 hashes and
+  licenses, and .NET Framework 4.8 / WebView2 runtime as platform components. `tools\New-Sbom.ps1` writes it on its own.
+
 ## 0.9.0 – 2026-12-07
 
 The open points from daily use: timeouts, the editor selection in the chat, where the agent writes, and a memory that

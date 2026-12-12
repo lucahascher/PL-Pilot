@@ -33,9 +33,16 @@ namespace PlsqlDevAgent.Agent.Mcp
         /// <summary>
         /// Mode per tool name: "read" (runs without asking, also in plan mode and on read-only connections), "write"
         /// (asks first; not available in plan mode and on read-only connections) or "off" (not offered to the model).
-        /// Tools not listed follow the server's hints: readOnlyHint → read, otherwise write.
+        /// Tools not listed are off on a server with <see cref="NewToolsOff"/>; otherwise (team servers, servers added before
+        /// 0.10.0) they follow the server's hints: readOnlyHint → read, otherwise write.
         /// </summary>
         public Dictionary<string, string> Tools { get; set; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Every tool the user has not switched on is off (set for servers the user adds in the settings): the user activates
+        /// the tools the agent may use, the server's own read-only hints do not decide.
+        /// </summary>
+        public bool NewToolsOff { get; set; }
 
         [JsonProperty("HeadersProtected")]
         private string HeadersProtected

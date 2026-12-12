@@ -448,6 +448,9 @@ namespace PlsqlDevAgent.Ide
         public event Action TransactionChanged;
         public bool UsesOwnSession => !_sessionReady ? UseSeparateSession : _ownSession;
 
+        private int _sessionEpoch;
+        public int SessionEpoch => System.Threading.Volatile.Read(ref _sessionEpoch);
+
         /// <summary>Id of the open transaction of the plug-in's session (dbms_transaction needs no extra privileges); null if none.</summary>
         private static string ReadTransaction()
         {
@@ -551,6 +554,7 @@ namespace PlsqlDevAgent.Ide
         /// <summary>Connection changed or the session setting was switched: the next statement sets up the session again.</summary>
         public void ResetSession()
         {
+            System.Threading.Interlocked.Increment(ref _sessionEpoch);
             _sessionReady = false;
             _dbIdentity = null;
             if (_transaction != null)
@@ -578,7 +582,9 @@ namespace PlsqlDevAgent.Ide
         {
             var ct = IdeCancellation.Current;
             var limit = IdeCancellation.WaitLimit ?? SqlTimeout; // a tool call's own timeout (its token) replaces the default
+            var pin = IdeCancellation.ConnectionPin;
             ct.ThrowIfCancellationRequested();
+            IdeCancellation.CheckPin(pin, SessionEpoch);
             MainThread.Invoke(RequireConnection);
             if (!_sessionReady)
             {
@@ -589,6 +595,8 @@ namespace PlsqlDevAgent.Ide
 
             T Run()
             {
+                // again where the statement really runs: it may have waited for the SQL thread while the connection changed
+                IdeCancellation.CheckPin(pin, SessionEpoch);
                 if (!_outputEnabled)
                 {
                     using (var s = new NativeString("begin dbms_output.enable(null); end;")) SQL_Execute(s.Ptr);

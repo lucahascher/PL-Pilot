@@ -266,12 +266,38 @@ namespace PlsqlDevAgent.Agent.Tools
     {
         public const string Database = "database", Local = "local", Both = "both";
 
+        /// <summary>Prefix of a decision the user typed instead of clicking an option (their own words follow).</summary>
+        public const string CustomPrefix = "custom:";
+
+        /// <summary>The user's own words of a typed decision, or null.</summary>
+        public static string CustomText(string decision) =>
+            decision != null && decision.StartsWith(CustomPrefix, StringComparison.Ordinal) ? decision.Substring(CustomPrefix.Length) : null;
+
         /// <summary>The decision in words for the model, or null (not decided).</summary>
         public static string Describe(string decision) =>
             decision == Database ? "the database only (local files stay unchanged)"
             : decision == Local ? "the local files only (not the database)"
             : decision == Both ? "the database and the local files (keep them identical)"
+            : CustomText(decision) is string custom ? $"as the user said in their own words: \"{custom}\""
             : null;
+
+        /// <summary>
+        /// A short typed answer that names one of the options ("lokal", "nur die Datenbank", "beide", "db"): that option; a
+        /// longer text is the user's own instruction (null here).
+        /// </summary>
+        internal static string MatchTypedAnswer(string answer)
+        {
+            var text = (answer ?? "").Trim().TrimEnd('.', '!').ToLowerInvariant();
+            if (text.Length == 0 || Regex.Matches(text, @"[\p{L}\d]+").Count > 4) return null;
+            bool both = Regex.IsMatch(text, @"\b(both|beide|beides|beiden)\b");
+            bool db = Regex.IsMatch(text, @"\b(database|datenbank|db|server|oracle)\b");
+            bool local = Regex.IsMatch(text, @"\b(local|locally|lokal|lokale|lokalen|files?|datei|dateien)\b");
+            if (Regex.IsMatch(text, @"\b(not|nicht|kein|keine|no)\b")) return null; // "nicht lokal": the model reads it
+            if (both || (db && local)) return Both;
+            if (db) return Database;
+            if (local) return Local;
+            return null;
+        }
 
         /// <summary>
         /// Before the database (or an editor window showing a database object) is changed for these units: Proceed false =
@@ -312,13 +338,27 @@ namespace PlsqlDevAgent.Agent.Tools
                     L.T("{0} also exists in local files of the project folder ({1}). Where should the agent make changes in this chat?",
                         names, string.Join(", ", files.Select(f => System.IO.Path.GetFileName(f.Path)).Distinct())),
                     new[] { db, local, both }).ConfigureAwait(false);
-                decision = answer == db ? Database : answer == local ? Local : answer == both ? Both : null;
+                decision = answer == db ? Database : answer == local ? Local : answer == both ? Both : MatchTypedAnswer(answer);
                 if (decision == null)
-                    return (false, $"Nothing was changed. Asked whether to change the database or the local files, the user answered: \"{answer}\". " +
-                                   $"Follow that answer. The local files of these objects:\n{list}");
+                {
+                    if (string.IsNullOrWhiteSpace(answer))
+                        return (false, "Nothing was changed: the user gave no answer to the question whether to change the database or the local files.");
+                    // the user's own words are the decision for this chat: kept and shown to the model, so the question does not
+                    // come again with every change (it did: the answer only reached this one tool result)
+                    var words = answer.Trim();
+                    if (words.Length > 500) words = words.Substring(0, 500) + " …";
+                    ctx.ChangeTarget.Value = CustomPrefix + words;
+                    Log.Info("Changes of objects with local files: the user's own instruction");
+                    return (false, $"Nothing was changed yet. Asked whether to change the database or the local files, the user answered in their own " +
+                                   $"words: \"{words}\". Follow that answer for the rest of this chat (the question is not asked again): make the " +
+                                   $"change where the user wants it – call this tool again if it means the database. The local files of these objects:\n{list}");
+                }
                 ctx.ChangeTarget.Value = decision;
                 Log.Info($"Changes of objects with local files go to: {decision}");
             }
+            if (CustomText(decision) is string instruction)
+                return (true, $"The user's instruction for objects that also have local files (their own words in this chat): \"{instruction}\". " +
+                              $"Follow it; the local files of these objects:\n{list}");
             switch (decision)
             {
                 case Local:

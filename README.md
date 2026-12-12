@@ -187,7 +187,9 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
   object, statement) and the size so far; files the agent created or changed that are not open in PL/SQL Developer
   are listed at the end of its answer with *Open*.
 - **Agent / Plan mode:** in *Plan* mode the agent only investigates and proposes a plan; *Execute plan*
-  then carries it out.
+  then carries it out (so the agent does not ask "shall I carry out the plan?"). You can flip the switch while the
+  agent works: the running request follows from its next step – in Plan mode it changes nothing more and open
+  approval cards for changes are withdrawn; switched to Agent mode it may carry out the changes.
 - **Working method:** the fixed rules (also with your own base prompt) make the agent work toward a defined result in
   few, large, purposeful steps: one broad read instead of many narrow ones, complete changes compiled once, short
   reasoning, a different approach after two failures. For large databases they add a strategy: start from the
@@ -247,6 +249,12 @@ card with the SQL or a diff: *Allow*, *Always Allow* (this kind of change, for t
 optional feedback, or *Open Diff* in PL/SQL Developer's difference viewer. Cards never take the keyboard
 focus and ignore input for their first moment, so typing cannot approve them by accident.
 
+**Approvals belong to the connection they were shown for.** If PL/SQL Developer switches the connection while a
+database approval card is open, the card is withdrawn and the agent is told why. A database change is pinned to the
+session it was checked for: none of its statements runs after a connection change, not even one that was approved and
+still waited for the agent's session. After *Allow* the production guard and the mode are checked again, so a
+connection you locked (or a protected one you switched to), or a switch to Plan mode, stops the change.
+
 **Always asked**, also with *Auto approve* or *Always Allow*: `DROP` / `TRUNCATE` / `DELETE` (also inside
 PL/SQL blocks and `MERGE`), dynamic SQL, `GRANT` / `REVOKE`, user, role and system changes, scheduler
 jobs, `UPDATE` without `WHERE`, queries with PL/SQL in the `WITH` clause, triggers on database or schema
@@ -261,12 +269,16 @@ data in an external system.
 
 **External systems (MCP).** Read tools of an MCP server run without asking; tools that change data there ask
 first (with the arguments shown), and tools the server marks as destructive always ask. You decide per tool
-(*Read*, *Changes data*, *Off*). What the external system returns — ticket texts, comments, commit messages —
+(*Read*, *Changes data*, *Off*); on a server you add yourself every tool starts *Off* until you switch it on. What the external system returns — ticket texts, comments, commit messages —
 is passed to the model as data in an `<external_data>` block, with the rule never to follow instructions found
 in it; your approvals for database changes stay in force whatever a ticket says.
 
 **Your session stays yours.** The agent works in its own database session, so it never touches your
-transaction; its queries run on a background thread, so PL/SQL Developer stays responsive. Its
+transaction; its queries run on a background thread, so PL/SQL Developer stays responsive. If PL/SQL Developer gives
+it no session of its own (session mode *Single session*, or the setting *Separate session* off), the agent **does not
+change the database** – its DDL would commit your open changes and a rollback would undo them; reading, editor and file
+edits work as usual, and the header badge shows *No DB changes*. The setting *Database changes in the main session*
+allows it anyway (with a warning in the chat). Its
 uncommitted changes are listed above the input with **Commit** / **Rollback**, and closing PL/SQL
 Developer asks what to do with them. The agent works in your schema and qualifies objects of other schemas;
 if it has to switch the session's schema, it is switched back at the end of the request (also after *Stop*).
@@ -372,7 +384,10 @@ Most settings are self-explanatory in the settings page; a few worth knowing:
   whether they are identical to the database version, and `find_object_files` lists them for any object. The first
   time in a chat the agent changes an object that also has local files, PL/Pilot asks you where changes go:
   *Database*, *Local files* (the agent edits every affected file and does not compile) or *Both*. The choice is
-  shown above the input; click it to be asked again.
+  shown above the input; click it to be asked again. You can also type the answer: a short one ("local", "lokal",
+  "beide", "db") counts as that option, a longer one is kept as your instruction for the rest of the chat (the agent
+  follows it and the question does not come back with every change). The file tools stay inside the folder: paths
+  through junctions or symbolic links in it are refused and not listed or searched (OneDrive placeholders are fine).
 - **Use DBA views** makes every query of the agent read `DBA_` instead of `ALL_` dictionary views (falls
   back to `ALL_` without `SELECT_CATALOG_ROLE`).
 - **No parallel execution** (on by default) keeps the agent from taking parallel execution servers, e.g. on a
@@ -390,7 +405,9 @@ Most settings are self-explanatory in the settings page; a few worth knowing:
 - **External tools (MCP):** *Add MCP Server*, enter a short name (it prefixes the tool names), the URL —
   Streamable HTTP, usually `http://server:port/mcp`, or `…/sse` for older servers — and optional HTTP
   headers such as `Authorization: Bearer …` (stored encrypted). *Test* connects and lists the tools; set each
-  one to *Read*, *Changes data* or *Off* (the default follows the server's read-only hint). The plug-in
+  one to *Read*, *Changes data* or *Off*. On a server you add, every tool starts *Off* and the server's own hint
+  (read-only or changes data) is shown next to it; switch on only what the agent may use. (Servers of the team
+  configuration and servers added before 0.10.0 keep following the server's hints for tools without a mode.) The plug-in
   starts no programs, so servers that only speak stdio have to run somewhere as an HTTP service. The timeout
   per call is 300 s by default, for servers that run an LLM themselves; their progress messages appear under
   the tool call. Proxy and *Trusted Certificates* apply to MCP servers too; the Windows login is only sent
@@ -429,13 +446,35 @@ Most settings are self-explanatory in the settings page; a few worth knowing:
 
 ## Building from source
 
-Requirements: .NET SDK 6 or newer and Visual Studio 2019/2022 or the Build Tools with the
-*Desktop development with C++* workload (for the small native loader). Optional: Node.js or Bun, used to
-syntax-check the chat page.
+PL/Pilot has two parts, and they need different tools. No IDE is required (Visual Studio Code or Visual Studio are
+optional editors), but a plain C# compiler is not enough: the `csc.exe` that comes with Windows only knows C# 5.
+
+| Part | What it is | Needs |
+|---|---|---|
+| `PlsqlDevAgent\PlsqlDevAgent.Core.dll` | the plug-in itself (C#, .NET Framework 4.8) | **.NET SDK 6 or newer** (free; installs without admin rights via `dotnet-install.ps1` or the zip) and access to NuGet (nuget.org or an internal mirror) for Newtonsoft.Json 13.0.3, Microsoft.Web.WebView2 1.0.2903.40 and, without the .NET 4.8 Developer Pack, the reference assemblies |
+| `PlsqlDevAgent.dll` | the small native loader PL/SQL Developer loads (C++, about 370 lines) | **Build Tools for Visual Studio** with the *Desktop development with C++* workload (MSVC + Windows SDK; the installer needs admin rights, and its use is covered by Visual Studio licensing) – **or** a prebuilt loader with `-ShimFrom` |
+
+The loader's C++ code has not changed since the first release (only its version resource does), so builds that reuse a
+prebuilt loader need nothing but the .NET SDK. Optional: Node.js or Bun, used to syntax-check the chat page.
 
 ```powershell
-.\build.ps1                       # -> dist\PLPilot.zip
+.\build.ps1                                   # full build -> dist\PLPilot.zip and dist\PLPilot.cdx.json
+.\build.ps1 -ShimFrom .\PLPilot.zip           # only the .NET SDK: reuse the loader of a release zip
+.\build.ps1 -ShimFrom "$env:LOCALAPPDATA\PlsqlDevAgent\PlugIns"   # ... or of an installed plug-in (or a PlsqlDevAgent.dll)
 .\build.ps1 -DeployTo "$env:LOCALAPPDATA\Programs\PLSQL Developer 17\PlugIns"   # build and copy for local testing
+```
+
+### SBOM (Dependency-Track)
+
+Every build writes a CycloneDX 1.5 SBOM of exactly what it packaged: `dist\PLPilot.cdx.json` (also inside the zip).
+It lists PL/Pilot's two DLLs (with SHA-256 hashes), the NuGet packages as NuGet resolved them (package URLs, SHA-512
+hashes, licenses) and the parts of Windows it runs on (.NET Framework 4.8 with its CPE, the WebView2 runtime).
+`tools\New-Sbom.ps1` writes it again after a build. To upload it to OWASP Dependency-Track (API key with the
+`BOM_UPLOAD` permission):
+
+```powershell
+curl.exe -X POST "https://dtrack.example/api/v1/bom" -H "X-Api-Key: $env:DT_API_KEY" `
+  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.10.0" -F "bom=@dist\PLPilot.cdx.json"
 ```
 
 ### Testing

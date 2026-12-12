@@ -71,6 +71,7 @@ namespace PlsqlDevAgent.Agent.Tools
             },
         };
         public override bool Mutating => true;
+        public override bool ChangesDatabase => true;
         public override string Summarize(JObject args) =>
             (Str(args, "path") ?? "current schema") + (args?["coverage_objects"] is JArray a && a.Count > 0 ? " (coverage)" : "");
 

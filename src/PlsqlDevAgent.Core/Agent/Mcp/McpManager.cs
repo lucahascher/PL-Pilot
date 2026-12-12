@@ -266,7 +266,8 @@ namespace PlsqlDevAgent.Agent.Mcp
                     var tools = new List<McpTool>();
                     foreach (var info in s.Tools)
                     {
-                        var mode = s.Config.ModeOf(info.Name) ?? info.DefaultMode;
+                        // a server the user added: only the tools they switched on (not what the server's hints say)
+                        var mode = s.Config.ModeOf(info.Name) ?? (s.Config.NewToolsOff ? McpServerConfig.Off : info.DefaultMode);
                         if (mode == McpServerConfig.Off) continue;
                         var name = UniqueName(s.Config.Prefix, info.Name, names);
                         tools.Add(new McpTool(this, s.Config.Name, name, info, mode == McpServerConfig.Write));

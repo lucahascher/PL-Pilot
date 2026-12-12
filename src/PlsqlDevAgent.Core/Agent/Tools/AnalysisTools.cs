@@ -313,6 +313,7 @@ namespace PlsqlDevAgent.Agent.Tools
             },
         };
         public override bool Mutating => true;
+        public override bool ChangesDatabase => true;
 
         public override string Summarize(JObject args) =>
             args?["objects"] is JArray a && a.Count > 0 ? string.Join(", ", a.Take(5).Select(x => (string)x)) + (a.Count > 5 ? " …" : "")

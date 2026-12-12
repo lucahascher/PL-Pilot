@@ -16,6 +16,12 @@ namespace PlsqlDevAgent.Agent.Tools
         /// <summary>Changes something (editor, database, files). Hidden in read-only mode.</summary>
         public virtual bool Mutating => false;
 
+        /// <summary>
+        /// Runs statements that change the database (DDL, DML, compiles). Not offered while the agent has no database session
+        /// of its own (it would share the user's transaction), see <see cref="GuardState.SharedSession"/>.
+        /// </summary>
+        public virtual bool ChangesDatabase => false;
+
         /// <summary>Only offered when a workspace folder is configured.</summary>
         public virtual bool NeedsWorkspace => false;
 
@@ -162,8 +168,18 @@ namespace PlsqlDevAgent.Agent.Tools
         /// <summary>Current production guard state (null = no guard, e.g. in tests).</summary>
         public Func<GuardState> Guard;
 
-        /// <summary>The agent runs in plan mode: nothing may be changed, not even temporarily.</summary>
-        public bool PlanMode;
+        /// <summary>
+        /// The agent runs in plan mode: nothing may be changed, not even temporarily. Shared with the copies of the tool calls
+        /// (<see cref="ForCall"/>), so a switch of the user during the request reaches calls that are already running.
+        /// </summary>
+        public bool PlanMode
+        {
+            get => _planMode.Value;
+            set => _planMode.Value = value;
+        }
+
+        private sealed class PlanModeHolder { public volatile bool Value; }
+        private PlanModeHolder _planMode = new PlanModeHolder();
 
         /// <summary>
         /// Why a statement that changes data must not run now (plan mode, read-only or protected connection);
@@ -174,6 +190,17 @@ namespace PlsqlDevAgent.Agent.Tools
             if (PlanMode) return "the agent is in PLAN MODE";
             var guard = Guard?.Invoke();
             return guard != null && guard.ReadOnly ? "the agent is " + guard.Describe() : null;
+        }
+
+        /// <summary>
+        /// Like <see cref="ChangeBlockedReason"/> for statements in the database (also temporary ones that are rolled back):
+        /// also refused while the agent shares the user's session, where a rollback would undo the user's own changes.
+        /// </summary>
+        public string DatabaseChangeBlockedReason()
+        {
+            if (PlanMode) return "the agent is in PLAN MODE";
+            var guard = Guard?.Invoke();
+            return guard != null && (guard.ReadOnly || guard.SharedSession) ? "the agent is " + guard.Describe() : null;
         }
 
         /// <summary>Stores the agent's task list (update_tasks).</summary>
@@ -426,10 +453,15 @@ namespace PlsqlDevAgent.Agent.Tools
         public bool Approved;
         public bool AlwaysForSession;
         public string Feedback;
+        /// <summary>Not rejected by the user, but withdrawn by PL/Pilot (connection changed, plan mode, read-only now): why.</summary>
+        public string NotExecutedReason;
 
         public static ApprovalResult Yes() => new ApprovalResult { Approved = true };
 
+        public static ApprovalResult NotExecuted(string reason) => new ApprovalResult { Approved = false, NotExecutedReason = reason };
+
         public string RejectionMessage =>
+            NotExecutedReason != null ? "Not executed: " + NotExecutedReason :
             "The user REJECTED this action, it was not executed." +
             (string.IsNullOrWhiteSpace(Feedback) ? " Ask the user how to proceed if unclear." : " User feedback: " + Feedback);
     }

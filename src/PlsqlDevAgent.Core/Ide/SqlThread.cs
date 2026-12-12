@@ -33,6 +33,29 @@ namespace PlsqlDevAgent.Ide
             get => AmbientLimit.Value;
             set => AmbientLimit.Value = value;
         }
+
+        private static readonly AsyncLocal<int?> AmbientPin = new AsyncLocal<int?>();
+
+        /// <summary>
+        /// The database session (<see cref="IIde.SessionEpoch"/>) a tool call that changes something was started and
+        /// checked for (production guard, the user's approval); null: not pinned. A statement of that call is refused when
+        /// the connection changed meanwhile, also one that waited for the SQL thread, so a change shown and approved for
+        /// one database never runs in another.
+        /// </summary>
+        public static int? ConnectionPin
+        {
+            get => AmbientPin.Value;
+            set => AmbientPin.Value = value;
+        }
+
+        /// <summary>Throws if the current flow is pinned to another session than <paramref name="epoch"/>.</summary>
+        public static void CheckPin(int? pin, int epoch)
+        {
+            if (pin != null && pin.Value != epoch)
+                throw new IdeException("Not executed: the database connection changed after this step had started (PL/SQL Developer was " +
+                                       "connected to another database or session). Nothing was run in the new connection. Tell the user and " +
+                                       "ask whether the change should be made in the new connection.");
+        }
     }
 
     /// <summary>

@@ -37,6 +37,9 @@ Daten gehen nur an diesen Server. Diese Kurzanleitung richtet sich an Anwender; 
   Will der Agent zum ersten Mal in einem Chat ein Objekt ändern, das es auch lokal gibt, fragt PL/Pilot, wo
   geändert werden soll: **Datenbank**, **Lokale Dateien** (der Agent ändert alle betroffenen Dateien und kompiliert
   nicht) oder **Beides**. Die Wahl steht über dem Eingabefeld; ein Klick darauf, und Sie werden erneut gefragt.
+  Statt zu klicken können Sie die Antwort auch eintippen: Eine kurze Antwort wie „lokal“, „Datenbank“ oder „beide“
+  zählt als diese Option; eine längere („nur die lokale Datei, aber vorher mit der Datenbank vergleichen“) gilt als Ihre
+  Anweisung für den restlichen Chat – der Agent richtet sich danach, und die Frage kommt nicht bei jeder Änderung wieder.
 - **Sprache**: *Automatisch* übernimmt die Sprache von PL/SQL Developer bzw. Windows; *Deutsch* erzwingt Deutsch.
   Die Menüs von PL/SQL Developer wechseln nach einem Neustart.
 - **Team-Einstellungen** (ganz unten): **Exportieren…** speichert die angezeigten Einstellungen als Datei – ohne
@@ -67,7 +70,9 @@ Daten gehen nur an diesen Server. Diese Kurzanleitung richtet sich an Anwender; 
 
 **Größere Aufgaben:** Der Agent schreibt sich eine **Aufgabenliste** (über dem Eingabefeld sichtbar) und
 arbeitet sie selbstständig ab. Im **Plan-Modus** (Schalter *Agent / Plan* im Eingabefeld) untersucht er nur
-und schlägt einen Plan vor; **Plan ausführen** setzt ihn um. Für breite Recherchen startet er
+und schlägt einen Plan vor; **Plan ausführen** setzt ihn um (der Agent fragt deshalb nicht mehr „Soll ich den Plan
+umsetzen?“). Den Schalter können Sie auch umlegen, während der Agent arbeitet: Ab seinem nächsten Schritt gilt der neue
+Modus – im Plan-Modus ändert er nichts mehr, und offene Freigabekarten für Änderungen verschwinden. Für breite Recherchen startet er
 **Hilfsagenten** (`run_subtask`); mehrere davon laufen gleichzeitig. Unter **Einstellungen → Agent → Modell für
 Teilaufgaben** kann ein kleineres, schnelleres Modell für die Hilfsagenten eingetragen werden.
 
@@ -154,8 +159,16 @@ ebenso wenig bei sonstigem DDL. Die Informationen gelten, bis PL/SQL Developer g
   darf der Agent nur lesen. Das Schild-Symbol im Chat-Kopf zeigt das an; ein Klick erlaubt Änderungen nur für
   die laufende Sitzung. Jede andere Verbindung lässt sich mit dem Schloss-Symbol sperren.
 - `DROP`, `DELETE` und `TRUNCATE` werden immer einzeln abgefragt.
+- **Freigaben gelten für die Verbindung, für die sie angezeigt wurden.** Wechselt PL/SQL Developer die Verbindung,
+  während eine Freigabekarte für die Datenbank offen ist, verschwindet die Karte, und nichts wird in der neuen Verbindung
+  ausgeführt – auch keine Anweisung, die schon freigegeben war und noch wartete. Nach **Zulassen** wird außerdem erneut
+  geprüft, ob die Verbindung inzwischen geschützt oder gesperrt ist und ob Sie in den Plan-Modus gewechselt haben.
 - Der Agent arbeitet in einer **eigenen Datenbanksitzung** und berührt Ihre offene Transaktion nicht.
-  Er führt kein `COMMIT` aus, wenn Sie es nicht ausdrücklich verlangen. Seine Abfragen laufen im Hintergrund:
+  Er führt kein `COMMIT` aus, wenn Sie es nicht ausdrücklich verlangen. Bekommt er keine eigene Sitzung
+  (Sitzungsmodus *Single session* in PL/SQL Developer, oder *Eigene Sitzung* aus), **ändert er die Datenbank nicht**:
+  Seine DDL-Anweisungen würden in Ihrer Sitzung Ihre offenen Änderungen festschreiben. Lesen sowie Änderungen in Editor
+  und Dateien funktionieren weiter; das Schloss im Chat-Kopf zeigt *Keine DB-Änderungen*. Wer es trotzdem will:
+  **Einstellungen → Sicherheit → Datenbankänderungen in der Hauptsitzung**. Seine Abfragen laufen im Hintergrund:
   PL/SQL Developer bleibt auch bei langen Abfragen bedienbar. **Stoppen** (Esc) beendet das Warten sofort; eine
   bereits laufende Anweisung kann ein Plug-in aber nicht abbrechen – sie läuft in der Sitzung des Agents zu Ende.
   Deshalb fragt PL/Pilot vorher, wenn Oracle eine Abfrage des Agents auf eine Minute oder mehr schätzt
@@ -186,8 +199,9 @@ Packages.
 1. **MCP-Server hinzufügen**, einen kurzen **Namen** eintragen (z. B. `tickets`; er wird den Tool-Namen
    vorangestellt: `tickets__get_ticket`) und die **URL**, meist `http://server:port/mcp` (ältere Server: `…/sse`).
 2. Falls nötig **HTTP-Header** eintragen, z. B. `Authorization: Bearer <Token>` (verschlüsselt gespeichert).
-3. **Testen** verbindet sich und zeigt die Tools. Für jedes Tool festlegen: **Lesen** (läuft ohne Rückfrage),
-   **Ändert Daten** (fragt vorher) oder **Aus**. Vorgabe ist, was der Server selbst angibt.
+3. **Testen** verbindet sich und zeigt die Tools. Bei einem neu hinzugefügten Server sind zunächst **alle Tools aus**:
+   Schalten Sie nur die ein, die der Agent verwenden darf – **Lesen** (läuft ohne Rückfrage) oder **Ändert Daten**
+   (fragt vorher). Neben jedem Tool steht, wie der Server selbst es einstuft.
 4. **Speichern.**
 
 Gut zu wissen:
@@ -288,8 +302,9 @@ das Firmen-Stammzertifikat auf dem PC fehlt – ein Fingerabdruck. Nach Rückspr
 ## Hilfe bei Problemen
 
 - **Einstellungen → Log öffnen** zeigt die Protokolldatei (`%LOCALAPPDATA%\PlsqlDevAgent\agent.log`).
-- PL/SQL Developer reagiert nicht, solange der Agent arbeitet (vor allem mit Hilfsagenten): Der Agent hat dann
-  keine eigene Datenbanksitzung, und sein SQL läuft im Haupt-Thread der IDE. Einstellung **Eigene Sitzung**
+- PL/SQL Developer reagiert nicht, solange der Agent arbeitet (vor allem mit Hilfsagenten), oder der Agent darf die
+  Datenbank nicht ändern (*Keine DB-Änderungen*): Der Agent hat dann keine eigene Datenbanksitzung, und sein SQL läuft
+  im Haupt-Thread der IDE. Einstellung **Eigene Sitzung**
   (Einstellungen → Sicherheit) einschalten und in PL/SQL Developer unter *Einstellungen → Oracle → Verbindung* den
   Sitzungsmodus *Multi-Sitzung* oder *Dual-Sitzung* wählen. PL/Pilot weist im Chat einmal darauf hin. Hängt die IDE
   trotzdem, steht im Log, womit ihr Haupt-Thread beschäftigt war („did not respond for … s“).

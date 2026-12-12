@@ -27,11 +27,14 @@ namespace PlsqlDevAgent.Harness
         public string OtherWindowText = "select * from dept;\r\n";
         public volatile bool OtherWindowActive;
 
+        /// <summary>The database of the simulated connection (tests switch it, e.g. to a protected one).</summary>
+        public static volatile string DatabaseName = "XEPDB1";
+
         private IdeContext EditorContext() => new IdeContext
         {
             Connected = true,
             User = "SCOTT",
-            Database = "XEPDB1",
+            Database = DatabaseName,
             IdeVersion = 1700,
             WindowType = IdeWindowType.Program,
             ObjectType = "PACKAGE BODY",
@@ -46,7 +49,7 @@ namespace PlsqlDevAgent.Harness
 
         private static IdeContext OtherContext() => new IdeContext
         {
-            Connected = true, User = "SCOTT", Database = "XEPDB1", IdeVersion = 1700,
+            Connected = true, User = "SCOTT", Database = DatabaseName, IdeVersion = 1700,
             WindowType = IdeWindowType.Sql, FileName = @"C:\work\other.sql", HasEditor = true, CursorLine = 1, CursorColumn = 1,
             EditorHandle = 2,
         };
@@ -124,6 +127,7 @@ namespace PlsqlDevAgent.Harness
 
         public QueryResult Query(string sql, int maxRows)
         {
+            IdeCancellation.CheckPin(IdeCancellation.ConnectionPin, SessionEpoch);
             lock (ExecutedSql) ExecutedSql.Add(sql);
             var r = new QueryResult();
             var s = sql.ToUpperInvariant().Replace("DBA_", "ALL_"); // same canned answers with the DBA views setting
@@ -244,6 +248,7 @@ namespace PlsqlDevAgent.Harness
 
         public ExecResult Execute(string sql)
         {
+            IdeCancellation.CheckPin(IdeCancellation.ConnectionPin, SessionEpoch);
             lock (ExecutedSql) ExecutedSql.Add(sql);
             // simulated session state: ALTER SESSION SET CURRENT_SCHEMA = X (plain or "quoted")
             var schema = System.Text.RegularExpressions.Regex.Match(sql, @"^\s*alter\s+session\s+set\s+current_schema\s*=\s*(?:""(?<q>[^""]+)""|(?<n>[\w$#]+))",
@@ -280,6 +285,9 @@ namespace PlsqlDevAgent.Harness
 
         public void SetStatus(string message) => MainThread.Post(() => _form.Text = "Harness – " + message);
         public PopupObject GetPopupObject() => new PopupObject { ObjectType = "TABLE", Owner = "SCOTT", Name = "EMP" };
-        public void ResetSession() { }
+        /// <summary>Simulated session resets (connection changes): a pinned tool call refuses its statements after one.</summary>
+        private int _sessionEpoch;
+        public int SessionEpoch => System.Threading.Volatile.Read(ref _sessionEpoch);
+        public void ResetSession() => System.Threading.Interlocked.Increment(ref _sessionEpoch);
     }
 }

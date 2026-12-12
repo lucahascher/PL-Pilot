@@ -3,12 +3,22 @@
   Builds PL/Pilot (technical name PlsqlDevAgent) into .\dist and creates .\dist\PLPilot.zip
 
   Requirements (build machine only): .NET SDK 6+ and Visual Studio / Build Tools with the C++ workload.
+  With -ShimFrom the C++ step is skipped and only the .NET SDK is needed: the small native loader
+  (PlsqlDevAgent.dll) is taken from an earlier build or release - its C++ source rarely changes.
   The work PC only needs Windows 10/11 (.NET Framework 4.8 and WebView2 are part of Windows).
+
+.EXAMPLE
+  .\build.ps1                                                   # full build (needs the C++ tools)
+  .\build.ps1 -ShimFrom .\PLPilot.zip                           # reuse the loader of a release zip
+  .\build.ps1 -ShimFrom "$env:LOCALAPPDATA\PlsqlDevAgent\PlugIns"  # reuse the installed loader
 #>
 param(
     [string]$Configuration = "Release",
     # Also copy the result into a local PL/SQL Developer PlugIns folder (for testing on this PC).
-    [string]$DeployTo = ""
+    [string]$DeployTo = "",
+    # Reuse a prebuilt native loader instead of compiling it: PlsqlDevAgent.dll itself, a folder that contains it
+    # (e.g. an installed PlugIns folder) or a PLPilot.zip release. Then the C++ build tools are not needed.
+    [string]$ShimFrom = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -112,17 +122,47 @@ and .plsqlagent\skills in the project folder. Settings -> Skills -> New Skill...
 '@ | Set-Content (Join-Path $managedOut "mcp.example.json") -Encoding UTF8
 
 # ---------------------------------------------------------------- 2. native shim (x64, static CRT)
+$out = Join-Path $pluginDir "PlsqlDevAgent.dll"
+if ($ShimFrom) {
+    Write-Host "== Reusing the native shim from $ShimFrom" -ForegroundColor Cyan
+    $source = (Resolve-Path $ShimFrom -ErrorAction Stop).Path
+    if ((Get-Item $source).PSIsContainer) {
+        $found = @("PlsqlDevAgent.dll", "PlugIns\PlsqlDevAgent.dll") | ForEach-Object { Join-Path $source $_ } |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $found) { throw "No PlsqlDevAgent.dll in $source (expected directly in it or in PlugIns\)." }
+        Copy-Item $found $out
+    } elseif ($source -like "*.zip") {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [IO.Compression.ZipFile]::OpenRead($source)
+        try {
+            $entry = $archive.Entries | Where-Object { ($_.FullName -replace '\\', '/') -match '(^|/)PlugIns/PlsqlDevAgent\.dll$' } | Select-Object -First 1
+            if (-not $entry) { throw "No PlugIns/PlsqlDevAgent.dll in $source." }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $out, $true)
+        } finally { $archive.Dispose() }
+    } else {
+        Copy-Item $source $out
+    }
+    # it must be the 64-bit native loader (exports IdentifyPlugIn), not e.g. the managed PlsqlDevAgent.Core.dll
+    $bytes = [IO.File]::ReadAllBytes($out)
+    $pe = if ($bytes.Length -gt 0x40) { [BitConverter]::ToInt32($bytes, 0x3C) } else { 0 }
+    $isLoader = $bytes.Length -gt 512 -and $bytes[0] -eq 0x4D -and $bytes[1] -eq 0x5A -and $pe -gt 0 -and $pe + 6 -lt $bytes.Length -and
+                [BitConverter]::ToUInt16($bytes, $pe + 4) -eq 0x8664 -and [Text.Encoding]::ASCII.GetString($bytes).Contains("IdentifyPlugIn")
+    if (-not $isLoader) {
+        Remove-Item $out -ErrorAction SilentlyContinue
+        throw "$ShimFrom does not contain the 64-bit PL/Pilot loader (PlsqlDevAgent.dll exporting IdentifyPlugIn)."
+    }
+    Write-Host "   loader file version $((Get-Item $out).VersionInfo.FileVersion) - its C++ code is unchanged since 0.1; the plug-in's version is that of PlsqlDevAgent.Core.dll" -ForegroundColor DarkGray
+} else {
 Write-Host "== Building native shim" -ForegroundColor Cyan
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found - install Visual Studio or the Build Tools with the C++ workload." }
+if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found - install Visual Studio or the Build Tools with the C++ workload, or reuse a prebuilt loader with -ShimFrom <PLPilot.zip | folder | PlsqlDevAgent.dll>." }
 $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-if (-not $vs) { throw "No Visual Studio installation with the C++ x64 tools found." }
+if (-not $vs) { throw "No Visual Studio installation with the C++ x64 tools found. Install them, or reuse a prebuilt loader with -ShimFrom <PLPilot.zip | folder | PlsqlDevAgent.dll>." }
 $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
 
 $src = Join-Path $root "src\Shim\PlsqlDevAgentShim.cpp"
 $rc = Join-Path $root "src\Shim\PlsqlDevAgentShim.rc"
 $res = Join-Path $obj "PlsqlDevAgentShim.res"
-$out = Join-Path $pluginDir "PlsqlDevAgent.dll"
 # Linker flags as recommended by the PL/SQL Developer plug-in documentation.
 $cl = "rc /nologo /fo `"$res`" `"$rc`" && cl /nologo /O2 /MT /LD /EHsc /W3 /DUNICODE /D_UNICODE `"$src`" `"$res`" /Fo`"$obj\\`" /Fe`"$out`" " +
       "/link /DYNAMICBASE:NO /NXCOMPAT:NO /FIXED:NO /MACHINE:X64"
@@ -132,14 +172,18 @@ cmd /c "`"$vcvars`" >nul 2>&1 && $cl 2>&1"
 $ErrorActionPreference = "Stop"
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $out)) { throw "Native shim build failed" }
 Remove-Item (Join-Path $pluginDir "PlsqlDevAgent.exp"), (Join-Path $pluginDir "PlsqlDevAgent.lib") -ErrorAction SilentlyContinue
+}
 
 # ---------------------------------------------------------------- 3. package
 # install.ps1 contains German text: Windows PowerShell 5.1 needs a UTF-8 BOM to read it correctly
 $installText = [IO.File]::ReadAllText((Join-Path $root "install.ps1"), [Text.Encoding]::UTF8)
 [IO.File]::WriteAllText((Join-Path $dist "install.ps1"), $installText, (New-Object Text.UTF8Encoding($true)))
 Copy-Item (Join-Path $root "README.md"), (Join-Path $root "ANLEITUNG.md"), (Join-Path $root "LICENSE"), (Join-Path $root "THIRD-PARTY-NOTICES.md") $dist
+# SBOM (CycloneDX) of exactly this build, e.g. for Dependency-Track: next to the zip and inside it
+$sbom = Join-Path $dist "PLPilot.cdx.json"
+& (Join-Path $root "tools\New-Sbom.ps1") -Root $root -PluginDir $pluginDir -Out $sbom
 $zip = Join-Path $dist "PLPilot.zip"
-Compress-Archive -Path (Join-Path $dist "PlugIns"), (Join-Path $dist "install.ps1"), (Join-Path $dist "README.md"), (Join-Path $dist "ANLEITUNG.md"), (Join-Path $dist "LICENSE"), (Join-Path $dist "THIRD-PARTY-NOTICES.md") -DestinationPath $zip
+Compress-Archive -Path (Join-Path $dist "PlugIns"), (Join-Path $dist "install.ps1"), (Join-Path $dist "README.md"), (Join-Path $dist "ANLEITUNG.md"), (Join-Path $dist "LICENSE"), (Join-Path $dist "THIRD-PARTY-NOTICES.md"), $sbom -DestinationPath $zip
 Write-Host "== Done: $zip" -ForegroundColor Green
 
 if ($DeployTo) {

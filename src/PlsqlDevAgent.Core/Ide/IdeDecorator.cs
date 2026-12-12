@@ -35,6 +35,7 @@ namespace PlsqlDevAgent.Ide
         public string PendingTransaction => Inner.PendingTransaction;
         public event Action TransactionChanged { add => Inner.TransactionChanged += value; remove => Inner.TransactionChanged -= value; }
         public bool UsesOwnSession => Inner.UsesOwnSession;
+        public int SessionEpoch => Inner.SessionEpoch;
         public string DatabaseIdentity => Inner.DatabaseIdentity;
         public event Action DatabaseIdentityChanged { add => Inner.DatabaseIdentityChanged += value; remove => Inner.DatabaseIdentityChanged -= value; }
         public virtual void RefreshObject(string objectType, string owner, string name, int action) => Inner.RefreshObject(objectType, owner, name, action);

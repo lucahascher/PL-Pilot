@@ -27,8 +27,61 @@ namespace PlsqlDevAgent.Agent.Tools
             if (!full.Equals(root, StringComparison.OrdinalIgnoreCase) &&
                 !full.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
                 throw new ToolArgumentException($"Path '{path}' is outside of the workspace folder.");
+            // the check above compares names: a junction or symbolic link inside the folder could still lead elsewhere
+            if (LinkOnPath(root, full) is string link)
+                throw new ToolArgumentException($"Path '{path}' goes through a link (junction or symbolic link) in the workspace folder: {link}. " +
+                                                "Links are not followed, so the file tools stay inside the folder.");
             return full;
         }
+
+        /// <summary>The first junction or symbolic link below <paramref name="root"/> on the way to <paramref name="full"/> (relative), or null.</summary>
+        internal static string LinkOnPath(string root, string full)
+        {
+            if (full.Length <= root.Length + 1) return null;
+            var current = root;
+            foreach (var part in full.Substring(root.Length + 1).Split('\\'))
+            {
+                if (part.Length == 0) continue;
+                current = Path.Combine(current, part);
+                FileAttributes attributes;
+                try { attributes = File.GetAttributes(current); }
+                catch (FileNotFoundException) { return null; }      // a new file: nothing below it exists
+                catch (DirectoryNotFoundException) { return null; }
+                if ((attributes & FileAttributes.ReparsePoint) != 0 && IsLink(current)) return current.Substring(root.Length + 1);
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// A junction (mount point) or symbolic link. Other reparse points are ordinary files and folders – OneDrive "Files On-Demand"
+        /// placeholders, deduplicated files – so only the reparse tag decides.
+        /// </summary>
+        internal static bool IsLink(string path)
+        {
+            var handle = FindFirstFileW(path.Length >= 248 && !path.StartsWith(@"\\?\") ? @"\\?\" + path : path, out var data);
+            if (handle == new IntPtr(-1)) return false;
+            FindClose(handle);
+            return (data.dwFileAttributes & (uint)FileAttributes.ReparsePoint) != 0 &&
+                   (data.dwReserved0 == IoReparseTagMountPoint || data.dwReserved0 == IoReparseTagSymlink);
+        }
+
+        private const uint IoReparseTagMountPoint = 0xA0000003, IoReparseTagSymlink = 0xA000000C;
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private struct Win32FindData
+        {
+            public uint dwFileAttributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftCreationTime, ftLastAccessTime, ftLastWriteTime;
+            public uint nFileSizeHigh, nFileSizeLow, dwReserved0, dwReserved1;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 260)] public string cFileName;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 14)] public string cAlternateFileName;
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr FindFirstFileW(string fileName, out Win32FindData data);
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern bool FindClose(IntPtr handle);
 
         public static string Relative(ToolContext ctx, string full)
         {
@@ -63,20 +116,29 @@ namespace PlsqlDevAgent.Agent.Tools
             return null;
         }
 
+        /// <summary>
+        /// The files of a folder (and its sub folders). Junctions and symbolic links are skipped: they could lead out of the
+        /// workspace folder (or in a circle). The attributes come with the directory listing, so only reparse points cost a look.
+        /// </summary>
         public static IEnumerable<string> EnumerateFiles(string dir, string pattern, bool recursive)
         {
-            IEnumerable<string> files;
-            try { files = Directory.EnumerateFiles(dir, string.IsNullOrWhiteSpace(pattern) ? "*" : pattern); }
+            IEnumerable<FileInfo> files;
+            try { files = new DirectoryInfo(dir).EnumerateFiles(string.IsNullOrWhiteSpace(pattern) ? "*" : pattern); }
             catch { yield break; }
-            foreach (var f in files) yield return f;
+            foreach (var f in files)
+            {
+                if ((f.Attributes & FileAttributes.ReparsePoint) != 0 && IsLink(f.FullName)) continue;
+                yield return f.FullName;
+            }
             if (!recursive) yield break;
-            IEnumerable<string> dirs;
-            try { dirs = Directory.EnumerateDirectories(dir); }
+            IEnumerable<DirectoryInfo> dirs;
+            try { dirs = new DirectoryInfo(dir).EnumerateDirectories(); }
             catch { yield break; }
             foreach (var d in dirs)
             {
-                if (SkipDirs.Contains(Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)) continue;
-                foreach (var f in EnumerateFiles(d, pattern, true)) yield return f;
+                if (SkipDirs.Contains(d.Name, StringComparer.OrdinalIgnoreCase)) continue;
+                if ((d.Attributes & FileAttributes.ReparsePoint) != 0 && IsLink(d.FullName)) continue;
+                foreach (var f in EnumerateFiles(d.FullName, pattern, true)) yield return f;
             }
         }
     }

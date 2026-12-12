@@ -536,6 +536,7 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
     <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Backup Before Changes</div><label><input type="checkbox" id="BackupBeforeChanges"><span class="s-desc">Save the database source before the agent replaces or drops a PL/SQL unit or view.</span></label></div>
     <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Read-only Mode</div><label><input type="checkbox" id="ReadOnlyMode"><span class="s-desc">The agent cannot change the editor, the database or files on any connection.</span></label></div>
     <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Separate Session</div><label><input type="checkbox" id="SeparateSession"><span class="s-desc">Use a separate database session for the agent, so it does not touch your transaction.</span></label></div>
+    <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Database Changes in the Main Session</div><label><input type="checkbox" id="AllowChangesInMainSession"><span class="s-desc">Without a session of its own (single session mode, or Separate Session off) the agent does not change the database, because its statements would share your transaction: a DDL statement commits your open changes. Turn on to allow it anyway.</span></label></div>
     <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Use DBA Views</div><label><input type="checkbox" id="UseDbaViews"><span class="s-desc">All queries of the agent use the DBA_ dictionary views instead of the ALL_ views (ALL_TABLES becomes DBA_TABLES, also in the queries the model writes). Needs SELECT_CATALOG_ROLE; without it the ALL_ views are used.</span></label></div>
     <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>No Parallel Execution</div><label><input type="checkbox" id="DisableParallel"><span class="s-desc">The agent's SQL runs serially, so it does not take parallel execution servers (CPU cores) of the database: its own session gets ALTER SESSION DISABLE PARALLEL QUERY / DML / DDL, every query and DML statement a NO_PARALLEL hint, and PARALLEL hints are removed.</span></label></div>
     <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Auto Approve Editor Edits</div><label><input type="checkbox" id="AutoApproveEditorEdits"><span class="s-desc">Apply editor edits without asking.</span></label></div>
@@ -801,6 +802,10 @@ const DE = {
   'No entries yet. The agent saves what it learns; you can also ask it to remember something.': 'Noch keine Einträge. Der Agent speichert, was er lernt; Sie können ihn auch bitten, sich etwas zu merken.',
   'Show 1 entry': '1 Eintrag anzeigen', 'Show {0} entries': '{0} Einträge anzeigen',
   'Delete everything the agent remembers? This cannot be undone.': 'Alles löschen, was sich der Agent gemerkt hat? Das lässt sich nicht rückgängig machen.',
+  'Database Changes in the Main Session': 'Datenbankänderungen in der Hauptsitzung',
+  'Without a session of its own (single session mode, or Separate Session off) the agent does not change the database, because its statements would share your transaction: a DDL statement commits your open changes. Turn on to allow it anyway.': 'Ohne eigene Sitzung (Sitzungsmodus „Single session“ oder „Eigene Sitzung“ aus) ändert der Agent die Datenbank nicht, weil seine Anweisungen Ihre Transaktion teilen würden: Eine DDL-Anweisung schreibt Ihre offenen Änderungen fest. Einschalten, um es trotzdem zu erlauben.',
+  'No DB changes': 'Keine DB-Änderungen',
+  'The agent has no database session of its own here, so it does not change the database (its statements would share your transaction). Reading and editor or file edits work. For changes, set Preferences > Oracle > Connection > Session mode to Multi or Dual session. Click for the settings.': 'Der Agent hat hier keine eigene Datenbanksitzung und ändert die Datenbank deshalb nicht (seine Anweisungen würden Ihre Transaktion teilen). Lesen und Änderungen in Editor oder Dateien funktionieren. Für Änderungen unter Einstellungen > Oracle > Verbindung den Sitzungsmodus auf Multi- oder Dual-Sitzung stellen. Klicken für die Einstellungen.',
   'Separate Session': 'Eigene Sitzung', 'Use a separate database session for the agent, so it does not touch your transaction.': 'Eine eigene Datenbanksitzung für den Agent verwenden, damit er Ihre Transaktion nicht berührt.',
   'Auto Approve Editor Edits': 'Editor-Änderungen automatisch zulassen', 'Apply editor edits without asking.': 'Editor-Änderungen ohne Rückfrage übernehmen.',
   'Auto Approve SQL': 'SQL automatisch zulassen', 'Execute SQL and compile without asking. DROP, DELETE and TRUNCATE always ask.': 'SQL ohne Rückfrage ausführen und kompilieren. Bei DROP, DELETE und TRUNCATE wird immer gefragt.',
@@ -839,6 +844,7 @@ const DE = {
   'HTTP headers, one per line (e.g. Authorization: Bearer …). Stored encrypted for your Windows user.': 'HTTP-Header, einer pro Zeile (z. B. Authorization: Bearer …). Verschlüsselt für Ihren Windows-Benutzer gespeichert.',
   'Timeout (s)': 'Zeitlimit (s)', 'Send Windows login': 'Windows-Anmeldung senden',
   'Only for servers that require Windows authentication (NTLM/Kerberos).': 'Nur für Server, die eine Windows-Anmeldung (NTLM/Kerberos) verlangen.',
+  'All tools are off: switch on the ones the agent may use.': 'Alle Tools sind aus: Schalten Sie die ein, die der Agent verwenden darf.', 'server: read-only': 'Server: nur lesend', 'server: changes data': 'Server: ändert Daten',
   'Read (runs without asking)': 'Lesen (ohne Rückfrage)', 'Changes data (asks first)': 'Ändert Daten (fragt vorher)', 'Off': 'Aus',
   'Connected: {0} ({1}, protocol {2}), {3} tool(s)': 'Verbunden: {0} ({1}, Protokoll {2}), {3} Tool(s)', 'The server sent no tools.': 'Der Server bietet keine Tools an.',
   'Connecting…': 'Verbindung wird hergestellt…', 'Not connected: {0}': 'Nicht verbunden: {0}',
@@ -1019,7 +1025,11 @@ function updatePlaceholder() {
     : mode === 'plan' ? t('Describe the task: the agent investigates (read-only) and proposes a plan')
     : t('Ask PL/Pilot, / for commands, @ to attach');
 }
-$('btnMode').onclick = () => { mode = mode === 'plan' ? 'agent' : 'plan'; renderMode(); inputEl.focus(); };
+$('btnMode').onclick = () => {
+  mode = mode === 'plan' ? 'agent' : 'plan'; renderMode(); inputEl.focus();
+  // the running request follows from its next step (plan mode: no further changes)
+  if (busy) { lastRunMode = mode; send({ type: 'mode', mode }); }
+};
 function renderTasks(items) {
   const box = $('tasks');
   if (!items || !items.length) { box.className = 'tasks'; box.innerHTML = ''; return; }
@@ -1757,10 +1767,16 @@ function setGuard(g) {
     ProtectedOverridden: t('Protected connection unlocked for this session. Click to make it read-only again.'), ReadOnlySetting: t('Read-only mode is enabled in the settings.') };
   b.innerHTML = labels[g.mode] || esc(g.mode);
   b.title = titles[g.mode] || g.text;
+  if (g.shared && (g.mode === 'Normal' || g.mode === 'ProtectedOverridden')) {
+    b.className = 'guard Locked';
+    b.innerHTML = icon('lock') + t('No DB changes');
+    b.title = t('The agent has no database session of its own here, so it does not change the database (its statements would share your transaction). Reading and editor or file edits work. For changes, set Preferences > Oracle > Connection > Session mode to Multi or Dual session. Click for the settings.');
+  }
 }
 $('guard').onclick = () => {
   const g = guardState; if (!g) return;
-  if (g.mode === 'Normal') send({ type: 'guard_set', allow: false });
+  if (g.shared && (g.mode === 'Normal' || g.mode === 'ProtectedOverridden')) send({ type: 'get_settings' });
+  else if (g.mode === 'Normal') send({ type: 'guard_set', allow: false });
   else if (g.mode === 'Locked' || g.mode === 'ProtectedOverridden') send({ type: 'guard_set', allow: null });
   else if (g.mode === 'Protected') { if (confirm(t('Allow the agent to make changes on the protected connection {0} for this session?\n\nEvery change still needs your approval.', g.connection))) send({ type: 'guard_set', allow: true }); }
   else send({ type: 'get_settings' });
@@ -1961,7 +1977,7 @@ const FIELDS = ['BaseUrl', 'ApiKey', 'Model', 'Temperature', 'MaxTokens', 'Conte
   'McpConfigPath', 'CustomCommands', 'MaxSteps', 'AutoContinue', 'MaxAutoContinues', 'SubtaskMaxSteps', 'SubtaskModel',
   'MaxQueryRows', 'ConfirmSlowQuerySeconds', 'ToolTimeoutSeconds', 'MaxToolTimeoutSeconds', 'CompilerWarnings', 'MentionSuggestions', 'ProtectedConnections', 'BackupBeforeChanges',
   'SaveChatHistory', 'ChatHistoryContent', 'ChatRetentionDays', 'BackupRetentionDays', 'LogRetentionDays', 'MemoryEnabled', 'MemoryRetentionDays',
-  'ReadOnlyMode', 'SeparateSession', 'UseDbaViews', 'DisableParallel', 'AutoApproveEditorEdits', 'AutoApproveSql', 'AutoApproveFileWrites', 'DevTools', 'Theme', 'Language'];
+  'ReadOnlyMode', 'SeparateSession', 'AllowChangesInMainSession', 'UseDbaViews', 'DisableParallel', 'AutoApproveEditorEdits', 'AutoApproveSql', 'AutoApproveFileWrites', 'DevTools', 'Theme', 'Language'];
 let settingsBase = {};
 function openSettings(cfg) {
   fillSettings(cfg);
@@ -2204,7 +2220,8 @@ function renderMcpTeam(m) {
 }
 function mcpCard(s, team) {
   const uid = 'm' + (++mcpUid);
-  mcpState[uid] = { tools: null, saved: Object.assign({}, s.Tools || {}), team };
+  // newOff: a server the user added – every tool starts off, the user switches on what the agent may use
+  mcpState[uid] = { tools: null, saved: Object.assign({}, s.Tools || {}), team, newOff: !team && !!s.NewToolsOff };
   const card = el('div', 'mcp-server' + (team ? ' team' : ''));
   card.dataset.uid = uid;
   const teamHeaders = team && team.HeaderNames && team.HeaderNames.length ? ' ' + t('Headers of the team configuration: {0}.', team.HeaderNames.join(', ')) : '';
@@ -2245,6 +2262,7 @@ function setMcpStatus(card, text, cls) {
 }
 /** The mode of a tool without the user's choice: the team's, otherwise the server's hint. */
 function mcpDefaultMode(st, tl) {
+  if (st.newOff) return 'off';
   return (st.team && st.team.Tools && st.team.Tools[tl.name]) || tl.defaultMode || 'write';
 }
 function renderMcpTools(card) {
@@ -2257,7 +2275,9 @@ function renderMcpTools(card) {
   if (!list.length) { box.innerHTML = ''; return; }
   box.innerHTML = list.map(tl => {
     const mode = current[tl.name] || st.saved[tl.name] || mcpDefaultMode(st, tl);
-    return '<div class="trow" data-tool="' + esc(tl.name) + '"><div class="tn"><b>' + esc(tl.name) + '</b>' +
+    // a server the user added starts with everything off: what the server says about the tool helps to choose the mode
+    const hint = st.newOff && tl.defaultMode ? ' <span class="small">· ' + esc(t(tl.defaultMode === 'read' ? 'server: read-only' : 'server: changes data')) + '</span>' : '';
+    return '<div class="trow" data-tool="' + esc(tl.name) + '"><div class="tn"><b>' + esc(tl.name) + '</b>' + hint +
       (tl.description ? '<div title="' + esc(tl.description) + '">' + esc(tl.description) + '</div>' : '') + '</div><select>' +
       MCP_MODES.map(([v, l]) => '<option value="' + v + '"' + (v === mode ? ' selected' : '') + '>' + esc(t(l)) + '</option>').join('') + '</select></div>';
   }).join('');
@@ -2282,6 +2302,7 @@ function readMcpCard(card, forTest) {
   return {
     Name: q('.mcp-name').value.trim(), Url: q('.mcp-url').value.trim(), Enabled: q('.mcp-enabled').checked,
     Headers: q('.mcp-headers').value, TimeoutSeconds: +q('.mcp-timeout').value || 300, WindowsLogin: q('.mcp-winlogin').checked, Tools: tools,
+    NewToolsOff: !!st.newOff,
   };
 }
 function readMcpServers() {
@@ -2325,11 +2346,12 @@ function mcpTestResult(m) {
   if (!m.ok) { setMcpStatus(card, '✖ ' + m.error, 'bad'); card.querySelector('.mcp-offers').textContent = ''; return; }
   mcpState[m.uid].tools = m.tools || [];
   renderMcpTools(card);
-  setMcpStatus(card, mcpConnectedText(m), 'ok');
+  const allOff = mcpState[m.uid].newOff && (m.tools || []).length && ![...card.querySelectorAll('.mcp-tools select')].some(s => s.value !== 'off');
+  setMcpStatus(card, mcpConnectedText(m) + (allOff ? ' ' + t('All tools are off: switch on the ones the agent may use.') : ''), 'ok');
   mcpOffers(card, m);
 }
 $('btnAddMcp').onclick = () => {
-  const card = mcpCard({ Enabled: true, TimeoutSeconds: 300, Tools: {} }, null);
+  const card = mcpCard({ Enabled: true, TimeoutSeconds: 300, Tools: {}, NewToolsOff: true }, null);
   $('mcpList').appendChild(card);
   card.querySelector('.mcp-name').focus();
 };

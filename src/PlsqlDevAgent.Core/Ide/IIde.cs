@@ -73,6 +73,12 @@ namespace PlsqlDevAgent.Ide
         bool UsesOwnSession { get; }
 
         /// <summary>
+        /// Counts the session resets (connection changes, the "Separate session" setting): a statement of a flow pinned to an
+        /// older value (<see cref="IdeCancellation.ConnectionPin"/>) is refused.
+        /// </summary>
+        int SessionEpoch { get; }
+
+        /// <summary>
         /// Names of the database the session is really connected to (database, unique and service name, container,
         /// server host, instance), separated by '|'; null while unknown. The production guard matches them as well,
         /// so a protected database is recognized however it was reached (alias, EZConnect, IP address).

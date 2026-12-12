@@ -22,15 +22,24 @@ data or credentials.
   with the auto-approve settings.
 - Connections matching configurable patterns (connection text or the database's own names) are read-only
   for the agent; Plan mode and the read-only setting remove all changing tools.
-- The agent uses a separate database session; uncommitted changes are shown with Commit / Rollback.
+- Approvals belong to the connection they were shown for: a connection change withdraws open database approvals, and
+  a change is pinned to the session it was checked for (its statements are refused after a connection change, also
+  one that was approved and still waited). After an approval the guard and the mode are checked again.
+- The agent uses a separate database session; uncommitted changes are shown with Commit / Rollback. Without a session
+  of its own (PL/SQL Developer's single session mode, or *Separate session* off) it does not change the database,
+  because its DDL would commit the user's open transaction – unless *Database changes in the main session* is on.
+- The file tools stay inside the project folder: paths through junctions or symbolic links in it are refused, and
+  listings and searches skip links.
 - The connection password is never read. The API key is stored encrypted with Windows DPAPI.
 - The chat page runs only its own script (Content-Security-Policy with a per-load nonce); everything the
   model or the database returns is escaped.
 - PL/Pilot sends data only to the LLM endpoint you configure and has no telemetry. MCP servers you add
   receive the arguments of the tool calls the agent makes there.
-- MCP servers are reached over HTTP only; the plug-in starts no processes. MCP tools that change data ask
+- MCP servers are reached over HTTP only; the plug-in starts no processes. On a server the user adds, every tool
+  is off until the user switches it on (as *Read* or *Changes data*). MCP tools that change data ask
   first and are removed in plan mode, read-only mode and on protected connections; tools marked destructive
-  always ask. Their headers (tokens) are stored with DPAPI, and the Windows login is only sent to a server
+  always ask. A tool set to *Read* runs without asking, so its arguments go to the server unasked: switch on only
+  tools of servers you trust, and enforce permissions on the server. Their headers (tokens) are stored with DPAPI, and the Windows login is only sent to a server
   when that is enabled for it. A team `mcp.json` should not contain secrets (use `${env:NAME}` or per-user
   headers); the settings page never shows the header values of the team file. Resources attached with
   `@server:…` are marked as external data like tool results; prompts of a server (`/server:prompt`) become the

@@ -118,6 +118,7 @@ namespace PlsqlDevAgent.Agent.Tools
             "is backed up first. The user must approve.";
         public override JObject Parameters => Schema(Req("id", "string", "Backup id from list_backups."));
         public override bool Mutating => true;
+        public override bool ChangesDatabase => true;
         public override string Summarize(JObject args) => Str(args, "id");
 
         public override async Task<string> ExecuteAsync(JObject args, ToolContext ctx)

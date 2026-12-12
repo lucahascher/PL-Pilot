@@ -392,6 +392,11 @@ namespace PlsqlDevAgent.UI
                     break;
                 }
 
+                case "mode":
+                    // Agent / Plan switched while the agent works: the running request follows from its next step
+                    _session.SetMode((string)msg["mode"] == "plan");
+                    break;
+
                 case "queue_remove":
                 {
                     // removed, or taken back into the input box to edit it (null: the agent has read it already)
@@ -1802,7 +1807,7 @@ namespace PlsqlDevAgent.UI
             Post(new JObject
             {
                 ["type"] = "context", ["text"] = ContextText(), ["window"] = WindowJson(),
-                ["target"] = target == null ? null : L.T(target == LocalChanges.Database ? "Database" : target == LocalChanges.Local ? "Local files" : "Both"),
+                ["target"] = target == null ? null : LocalChanges.CustomText(target) is string custom ? L.T("as you said: \"{0}\"", custom.Length > 40 ? custom.Substring(0, 40) + "…" : custom) : L.T(target == LocalChanges.Database ? "Database" : target == LocalChanges.Local ? "Local files" : "Both"),
             }, false);
             Post(GuardJson(), false);
         }
@@ -1838,6 +1843,7 @@ namespace PlsqlDevAgent.UI
                 ["mode"] = g.Mode.ToString(),
                 ["connection"] = g.Connection,
                 ["pattern"] = g.Pattern,
+                ["shared"] = g.SharedSession,
                 ["text"] = g.Describe(),
             };
         }

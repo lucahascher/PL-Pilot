@@ -148,6 +148,11 @@ namespace PlsqlDevAgent.Agent.Tools
             var options = (args?["options"] is JArray a ? a.Select(x => x.Type == JTokenType.String ? (string)x : x.ToString())
                           : (Str(args, "options") ?? "").Split(new[] { '|', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 .Select(o => (o ?? "").Trim()).Where(o => o.Length > 0).Distinct().Take(5).ToArray();
+            // "Soll ich den Plan jetzt umsetzen?" in plan mode: the answer could not switch to Agent mode, the button does
+            if (ctx.PlanMode && AgentSession.AsksToExecutePlan(question))
+                return "Not asked: in PLAN MODE the user carries out the plan with the \"Execute plan\" button under your answer, which " +
+                       "switches to Agent mode – an answer to your question could not do that. Do not ask whether to execute the plan: end " +
+                       "your answer with the plan (recorded with update_tasks).";
             var answer = await ctx.AskUser(question, options).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(answer)) return "The user gave no answer. Ask again in your reply or decide carefully yourself.";
             return options.Contains(answer)

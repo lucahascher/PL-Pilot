@@ -75,6 +75,8 @@ namespace PlsqlDevAgent.Agent
         private double _tokensPerChar = 1 / 3.5;   // calibrated from the server's usage numbers
         private JArray _tasks = new JArray();
         private bool _lastPlanMode;
+        /// <summary>The mode of the running request; the user can switch it while the agent works (<see cref="SetMode"/>).</summary>
+        private volatile bool _livePlanMode;
         /// <summary>The current request is a message the user typed (see <see cref="Send"/>).</summary>
         private volatile bool _typedRequest;
         /// <summary>The text the user had selected in the editor when sending the current request (attached to it), or null.</summary>
@@ -204,6 +206,10 @@ namespace PlsqlDevAgent.Agent
 
         public void OnConnectionChanged()
         {
+            // an open approval card was shown for the old connection: it must not run in the new one (its statements would
+            // be refused anyway, see IdeCancellation.ConnectionPin – the card goes away and the model learns why)
+            CancelApprovals(IsDatabaseApproval, "the database connection changed while the approval was open (PL/SQL Developer is now connected " +
+                                                "to another database or session). Tell the user and ask whether the change should be made in the new connection.");
             _ctx.ResetSchemaCache();
             lock (_databaseLock)
             {
@@ -248,7 +254,24 @@ namespace PlsqlDevAgent.Agent
             }
         }
 
+        /// <summary>
+        /// The production guard, plus: without a database session of its own the agent may not change the database (its
+        /// DDL would commit the user's open transaction, a rollback would undo the user's changes) unless the setting
+        /// "Database changes in the main session" allows it.
+        /// </summary>
         public GuardState CurrentGuard()
+        {
+            var state = EvaluateGuard();
+            try
+            {
+                if (!Config.AllowChangesInMainSession && !state.ReadOnly && !_ide.UsesOwnSession && _ide.GetContext().Connected)
+                    state.SharedSession = true;
+            }
+            catch (Exception ex) { Log.Warn("Session check: " + ex.Message); }
+            return state;
+        }
+
+        private GuardState EvaluateGuard()
         {
             try { return Guard.Evaluate(Config, _ide.GetContext(), _ide.DatabaseIdentity); }
             catch (Exception ex)
@@ -430,6 +453,26 @@ namespace PlsqlDevAgent.Agent
             return true;
         }
 
+        /// <summary>
+        /// The user switched between Agent and Plan mode while the agent works: the running request follows from its next
+        /// step. Plan mode withdraws the open approval cards and refuses further changes; Agent mode offers the changing
+        /// tools again. Without a running request the mode simply goes with the next message.
+        /// </summary>
+        public void SetMode(bool planMode)
+        {
+            if (!IsBusy || _livePlanMode == planMode) return;
+            _livePlanMode = planMode;
+            _lastPlanMode = planMode;
+            _ctx.PlanMode = planMode; // tools that check it while they run (measure_sql with DML)
+            Log.Info("Mode switched during the request: " + (planMode ? "plan" : "agent"));
+            if (planMode)
+            {
+                CancelApprovals(IsChangeApproval, PlanModeSwitchedReason);
+                _ui.Notice(L.T("Plan mode: the agent makes no further changes in this request and finishes with a plan."));
+            }
+            else _ui.Notice(L.T("Agent mode: from its next step the agent may carry out changes (each one needs your approval)."));
+        }
+
         /// <summary>Removes the last answer (everything after the last user message) and asks again.</summary>
         public bool Retry()
         {
@@ -526,12 +569,14 @@ namespace PlsqlDevAgent.Agent
             _userSchema = null; // read for the context block of the request
             int changes = _ctx.SessionChanges, generation = DatabaseGeneration;
             var checkpoint = _checkpoint;
+            _livePlanMode = planMode;
             try
             {
                 await RunTurnsAsync(userText, planMode, ct).ConfigureAwait(false);
             }
             finally
             {
+                _livePlanMode = false;
                 ReturnToUserSchema(_userSchema, changes, generation, ct.IsCancellationRequested);
                 // not after Stop: reading the open windows needs the IDE's main thread, which may still run a statement
                 if (!ct.IsCancellationRequested) ReportChangedFiles(checkpoint);
@@ -648,13 +693,22 @@ namespace PlsqlDevAgent.Agent
                 // the editor tools work on this window for the whole request, also when the user activates another one
                 _ctx.BindEditorWindow(ideCtx);
                 _userSchema = ideCtx.Connected ? _ctx.CurrentSchema : null;
-                // known after the first statement: without a session of its own the agent's SQL blocks the IDE
+                // known after the first statement: without a session of its own the agent shares the user's transaction
                 if (ideCtx.Connected && !_ide.UsesOwnSession && !_sharedSessionNoticeShown)
                 {
                     _sharedSessionNoticeShown = true;
-                    _ui.Notice(Config.SeparateSession
-                        ? L.T("PL/Pilot has no database session of its own here, so its SQL runs on PL/SQL Developer's main thread and the IDE does not react while a statement runs (helper agents can keep it busy for a long time). For a responsive IDE, set Preferences > Oracle > Connection > Session mode to \"Multi session\" or \"Dual session\" and keep the PL/Pilot setting \"Separate session\" on.")
-                        : L.T("The PL/Pilot setting \"Separate session\" is off, so the agent's SQL runs in PL/SQL Developer's main session on its main thread: the IDE does not react while a statement runs (helper agents can keep it busy for a long time). Turn the setting on for a responsive IDE (Settings, Safety)."));
+                    _ui.Notice(Config.AllowChangesInMainSession
+                        ? L.T("PL/Pilot works in PL/SQL Developer's main session here (no session of its own) and the setting \"Database changes in the main session\" is on: a DDL statement of the agent (compile, CREATE, ALTER, DROP) also commits your own open changes. Commit or roll back your work before the agent changes the database. While a statement runs, the IDE does not react.")
+                        : Config.SeparateSession
+                        ? L.T("PL/Pilot has no database session of its own here (PL/SQL Developer's session mode), so its SQL runs in your main session on PL/SQL Developer's main thread. It reads the database but does not change it, because a DDL statement there would commit your open changes and a rollback would undo them; editor and file edits work as usual. While a statement runs, the IDE does not react. To let the agent compile and change the database, set Preferences > Oracle > Connection > Session mode to \"Multi session\" or \"Dual session\" and keep the PL/Pilot setting \"Separate session\" on.")
+                        : L.T("The PL/Pilot setting \"Separate session\" is off, so the agent's SQL runs in PL/SQL Developer's main session on its main thread. It reads the database but does not change it, because a DDL statement there would commit your open changes and a rollback would undo them; editor and file edits work as usual. While a statement runs, the IDE does not react. Turn the setting on (Settings, Safety) to let the agent compile and change the database."));
+                }
+                // the first statement of a connection sets the session up: only now it is known whether it is the agent's own
+                if (ideCtx.Connected && !guard.ReadOnly && CurrentGuard() is GuardState current && current.SharedSession != guard.SharedSession)
+                {
+                    guard = current;
+                    tools = AvailableTools(guard, planMode);
+                    toolSchemas = new JArray(tools.Select(t => ToolTimeouts.Schema(t, Config)));
                 }
                 contextBlock = SystemPrompt.ContextBlock(ideCtx, _userSchema, guard, notes, planMode, IsWindowExcluded(ideCtx));
             }
@@ -691,6 +745,16 @@ namespace PlsqlDevAgent.Agent
                     }
                 }
                 ct.ThrowIfCancellationRequested();
+                // the user switched Agent / Plan while the agent worked: other tools from now on, and the model is told
+                if (_livePlanMode != planMode)
+                {
+                    planMode = _livePlanMode;
+                    _ctx.PlanMode = planMode;
+                    guard = CurrentGuard();
+                    tools = AvailableTools(guard, planMode);
+                    toolSchemas = new JArray(tools.Select(t => ToolTimeouts.Schema(t, Config)));
+                    AddNoteToNewestMessage(ModeSwitchNote(planMode));
+                }
                 await MaybeCompactAsync(ct).ConfigureAwait(false);
 
                 var messageId = "m" + Guid.NewGuid().ToString("N").Substring(0, 10);
@@ -938,6 +1002,22 @@ namespace PlsqlDevAgent.Agent
             @"(?:run|execute|apply|perform|carry\s+out|make|create|delete|compile)\s+(?:this|these|that|those|it|them|the)\b)[^?]*\?$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        /// <summary>
+        /// A question whether to carry out the plan ("Soll ich den Plan jetzt umsetzen?", "Shall I implement these changes?",
+        /// "Soll ich fortfahren?") – in plan mode the Execute plan button does that.
+        /// </summary>
+        public static bool AsksToExecutePlan(string question)
+        {
+            var text = (question ?? "").Trim();
+            return text.Length > 0 && (PlanExecutionPattern.IsMatch(text) || AsksPermission(text));
+        }
+
+        private static readonly Regex PlanExecutionPattern = new Regex(
+            @"\b(?:execute|carry\s+out|implement|run|apply|start|begin|proceed\s+with|go\s+ahead\s+with)\b[^?.]{0,40}\b(?:plan|changes|steps|tasks)\b" +
+            @"|\b(?:plan|änderungen|schritte|aufgaben)\b[^?.]{0,60}\b(?:ausführen|ausführe|umsetzen|umsetze|durchführen|durchführe|starten|starte|beginnen|anwenden|implementieren|angehen)\b" +
+            @"|\b(?:agent-?modus|agent\s+mode)\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         /// <summary>The answer ends with a question to the user (its last line, ignoring closing markdown).</summary>
         public static bool EndsWithQuestion(string content)
         {
@@ -1005,6 +1085,26 @@ namespace PlsqlDevAgent.Agent
         public const int FocusNudgeAfterTurns = 10;
         private const int MaxFocusNudges = 2;
 
+        /// <summary>For the model: the user switched the mode while it worked.</summary>
+        internal static string ModeSwitchNote(bool planMode) => planMode
+            ? "[Note from PL/Pilot: the user switched to PLAN MODE while you were working. From now on change nothing: no edits, no " +
+              "statements that change data, no compiles, no file writes – those tools are no longer available. Finish investigating and " +
+              "present your plan (record it with update_tasks); the user carries it out with the Execute plan button.]"
+            : "[Note from PL/Pilot: the user switched to AGENT MODE while you were working. You may now carry out the changes yourself " +
+              "(each one is shown to the user for approval) instead of only planning them.]";
+
+        /// <summary>
+        /// Adds a note for the model to the newest tool result or user message (the conversation structure and the prompt cache
+        /// stay as they are); after an answer of the model it becomes a user message of its own.
+        /// </summary>
+        private void AddNoteToNewestMessage(string note)
+        {
+            if (_history.Last is JObject last && ((string)last["role"] == "tool" || (string)last["role"] == "user"))
+                last["content"] = (string)last["content"] + "\n\n" + note;
+            else
+                _history.Add(new JObject { ["role"] = "user", ["content"] = note });
+        }
+
         internal static string FocusNote(int turns, bool planMode) =>
             $"[Note from PL/Pilot: {turns} investigation steps in a row without a change or a result. Stop and check: what exactly " +
             $"is still missing to {(planMode ? "present the plan" : "complete the task")}? If you know enough, act now" +
@@ -1012,7 +1112,7 @@ namespace PlsqlDevAgent.Agent
             " Otherwise get only that missing piece – all of it in one step – and do not read anything you already have.]";
 
         private List<AgentTool> AvailableTools(GuardState guard, bool planMode) => AllTools()
-            .Where(t => !((guard.ReadOnly || planMode) && t.Mutating))
+            .Where(t => !((guard.ReadOnly || planMode) && t.Mutating) && !(guard.SharedSession && t.ChangesDatabase))
             .Where(t => !t.NeedsWorkspace || Config.HasWorkspace)
             .Where(t => t.Name != LoadSkillTool.ToolName || _hasSkills)
             .Where(t => t.Name != SaveMemoryTool.ToolName || Config.MemoryEnabled)
@@ -1175,19 +1275,31 @@ namespace PlsqlDevAgent.Agent
             {
                 var known = AllTools().Any(t => t.Name == call.Name && t.Mutating);
                 var msg = known
-                    ? $"Error: '{call.Name}' is not available now (plan mode or read-only connection). Describe the change instead."
+                    ? $"Error: '{call.Name}' is not available now (plan mode, read-only connection, or no database session of its own for database changes). Describe the change instead."
                     : $"Error: unknown tool '{call.Name}'. Available tools: {string.Join(", ", tools.Select(t => t.Name))}.";
                 _ui.ToolEnd(call.Id, false, msg, null);
                 return msg;
             }
 
+            // the session the checks below are made for (read first: a connection change after the guard check must not slip
+            // in between – the statements of this call then refuse to run)
+            int checkedEpoch = _ide.SessionEpoch;
             if (tool.Mutating)
             {
+                // the user may have switched to plan mode while this response was written
+                if (_livePlanMode)
+                {
+                    var msg = "Error: not executed, " + PlanModeSwitchedReason;
+                    _ui.ToolEnd(call.Id, false, msg, null);
+                    return msg;
+                }
                 // the guard may have changed during the run (connection switched, user locked it)
                 var guard = CurrentGuard();
-                if (guard.ReadOnly)
+                if (guard.ReadOnly || (guard.SharedSession && tool.ChangesDatabase))
                 {
-                    var msg = $"Error: not executed, the agent is {guard.Describe()}. Explain the change to the user instead.";
+                    var msg = guard.ReadOnly
+                        ? $"Error: not executed, the agent is {guard.Describe()}. Explain the change to the user instead."
+                        : $"Error: not executed, the agent is {guard.Describe()}. Explain the change to the user instead (editor and file edits are still possible).";
                     _ui.ToolEnd(call.Id, false, msg, null);
                     return msg;
                 }
@@ -1214,6 +1326,9 @@ namespace PlsqlDevAgent.Agent
                 callCtx.AskUser = (question, options) => timer.TimedOut ? Task.FromResult<string>(null)
                     : timer.WhilePaused(() => _ui.AskUser(call.Id, question, options, requestCt));
                 if (!_ide.UsesOwnSession) callCtx.ResetSchemaCache(); // the user's windows share the session and may have switched the schema
+                // a change runs only in the session it was checked (and later approved) for: after a connection change its
+                // statements are refused, also one that waited for the SQL thread
+                IdeCancellation.ConnectionPin = tool.Mutating ? checkedEpoch : (int?)null;
                 try
                 {
                     result = await timer.RunAsync(() => tool.ExecuteAsync(args, callCtx)).ConfigureAwait(false);
@@ -1260,12 +1375,82 @@ namespace PlsqlDevAgent.Agent
         private async Task<ApprovalResult> ApproveAsync(ApprovalRequest request, string callId)
         {
             bool alwaysAsk = request.AlwaysAsk || request.Category.EndsWith("-destructive");
-            if (!alwaysAsk && _alwaysAllow.Contains(request.Category)) return ApprovalResult.Yes();
-            var result = await _ui.RequestApproval(callId, request, _ctx.Cancellation).ConfigureAwait(false);
+            if (!alwaysAsk && _alwaysAllow.Contains(request.Category))
+                return StillAllowed(request) is string blockedNow ? ApprovalResult.NotExecuted(blockedNow) : ApprovalResult.Yes();
+            var open = new OpenApproval { Category = request.Category };
+            _openApprovals[open] = true;
+            ApprovalResult result;
+            try
+            {
+                using (var linked = CancellationTokenSource.CreateLinkedTokenSource(_ctx.Cancellation, open.Cancel.Token))
+                {
+                    try { result = await _ui.RequestApproval(callId, request, linked.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (open.Reason != null && !_ctx.Cancellation.IsCancellationRequested)
+                    {
+                        Log.Info($"Approval ({request.Category}) withdrawn: {open.Reason}");
+                        return ApprovalResult.NotExecuted(open.Reason);
+                    }
+                }
+            }
+            finally
+            {
+                _openApprovals.TryRemove(open, out _);
+                open.Cancel.Dispose();
+            }
+            // what was true when the card appeared may have changed while it was open: the connection, the guard, the mode
+            if (result.Approved && (open.Reason ?? StillAllowed(request)) is string blocked)
+            {
+                Log.Info($"Approved ({request.Category}), but not executed: {blocked}");
+                return ApprovalResult.NotExecuted(blocked);
+            }
             if (result.Approved && result.AlwaysForSession && !alwaysAsk)
                 _alwaysAllow.Add(request.Category);
             return result;
         }
+
+        /// <summary>An approval card that is open right now (see <see cref="CancelApprovals"/>).</summary>
+        private sealed class OpenApproval
+        {
+            public string Category;
+            public readonly CancellationTokenSource Cancel = new CancellationTokenSource();
+            /// <summary>Why the card was withdrawn (null: it was not).</summary>
+            public volatile string Reason;
+        }
+
+        private readonly ConcurrentDictionary<OpenApproval, bool> _openApprovals = new ConcurrentDictionary<OpenApproval, bool>();
+
+        /// <summary>Withdraws the open approval cards of these categories: the waiting tool call gets "not executed" with the reason.</summary>
+        private void CancelApprovals(Func<string, bool> which, string reason)
+        {
+            foreach (var open in _openApprovals.Keys)
+            {
+                if (!which(open.Category)) continue;
+                open.Reason = reason;
+                try { open.Cancel.Cancel(); }
+                catch (ObjectDisposedException) { } // answered meanwhile
+            }
+        }
+
+        /// <summary>Approvals of statements in the database (not editor, file or MCP changes).</summary>
+        private static bool IsDatabaseApproval(string category) =>
+            category.StartsWith("sql") || category == "slow-query" || category == "test";
+
+        /// <summary>Approvals of changes (everything except the question before a slow query).</summary>
+        private static bool IsChangeApproval(string category) => category != "slow-query";
+
+        /// <summary>Why an approved change must not run any more (the user switched to plan mode, the connection became read-only); null: it may.</summary>
+        private string StillAllowed(ApprovalRequest request)
+        {
+            if (!IsChangeApproval(request.Category)) return null;
+            if (IsBusy && _livePlanMode) return PlanModeSwitchedReason;
+            var guard = CurrentGuard();
+            if (guard.ReadOnly) return $"the agent is now {guard.Describe()}. Explain the change to the user instead.";
+            if (guard.SharedSession && IsDatabaseApproval(request.Category)) return $"the agent is now {guard.Describe()}.";
+            return null;
+        }
+
+        private const string PlanModeSwitchedReason =
+            "the user switched to PLAN MODE while you were working. Change nothing from now on; finish investigating and present your plan.";
 
         // ------------------------------------------------------------------ context size
 
