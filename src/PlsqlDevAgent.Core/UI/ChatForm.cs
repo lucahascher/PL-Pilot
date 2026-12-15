@@ -1457,6 +1457,7 @@ namespace PlsqlDevAgent.UI
             cfg.BackupRetentionDays = Math.Max(0, Math.Min(3650, cfg.BackupRetentionDays));
             cfg.LogRetentionDays = Math.Max(0, Math.Min(3650, cfg.LogRetentionDays));
             cfg.MemoryRetentionDays = Math.Max(0, Math.Min(3650, cfg.MemoryRetentionDays));
+            cfg.MemoryMaxChars = MemoryStore.MaxTotal(cfg);
             bool historySwitchedOff = _config.SaveChatHistory && !cfg.SaveChatHistory;
             cfg.Save();
             _config = cfg;
@@ -1627,10 +1628,10 @@ namespace PlsqlDevAgent.UI
                     ["type"] = "memories",
                     ["items"] = new JArray(entries.OrderByDescending(e => e.Updated).Select(e => new JObject
                     {
-                        ["id"] = e.Id, ["kind"] = MemoryStore.KindOf(e), ["text"] = e.Text, ["updated"] = e.Updated.ToString("yyyy-MM-dd"),
+                        ["id"] = e.Id, ["kind"] = MemoryStore.KindOf(e), ["title"] = e.Title ?? "", ["text"] = e.Text, ["updated"] = e.Updated.ToString("yyyy-MM-dd"),
                     })),
                     ["chars"] = MemoryStore.TotalChars(entries),
-                    ["max"] = MemoryStore.MaxTotalChars,
+                    ["max"] = MemoryStore.MaxTotal(cfg),
                     ["file"] = MemoryStore.FilePath,
                     ["info"] = info,
                 }, false);
@@ -1908,6 +1909,8 @@ namespace PlsqlDevAgent.UI
 
         public void Error(string message) => Post(new JObject { ["type"] = "error", ["text"] = message });
         public void Notice(string message) => Post(new JObject { ["type"] = "notice", ["text"] = message });
+
+        public void Status(string text, string detail) => Post(new JObject { ["type"] = "status", ["text"] = text, ["detail"] = detail ?? "" }, false);
 
         public void Busy(bool busy)
         {

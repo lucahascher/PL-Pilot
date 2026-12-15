@@ -199,7 +199,7 @@ namespace PlsqlDevAgent.Harness
                     if (!string.IsNullOrEmpty(only))
                         await (Task)GetType().GetMethod(only, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(this, null);
                     else if (PlsqlDevAgent.Util.L.German) await GermanChecks();
-                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); await Release0100Checks(); }
+                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); await Release0100Checks(); await Release0110Checks(); }
                 }
 
                 var transcript = await chat.ExecuteScriptAsync("document.getElementById('messages').innerText");
@@ -1364,13 +1364,13 @@ namespace PlsqlDevAgent.Harness
             Check("an unknown kind is refused", badKind.StartsWith("Error: kind must be"));
             MemoryStore.Update(cfg, list =>
             {
-                for (int i = 0; list.Sum(e => e.Text.Length) + 790 <= MemoryStore.MaxTotalChars; i++)
+                for (int i = 0; list.Sum(e => e.Text.Length) + 790 <= MemoryStore.MaxTotal(cfg); i++)
                     list.Add(new MemoryEntry { Id = MemoryStore.NewId(list), Kind = "technique", Text = $"Filler {i} " + new string('f', 780), Created = DateTime.Now, Updated = DateTime.Now });
                 return ("", true);
             });
             var full = await save(new { memory = "One more technique that does not fit: " + new string('z', 400), kind = "technique" });
             Check("a full memory takes nothing new until it is tidied up (merge or remove)",
-                full.StartsWith("Not saved: the memory is full") && full.Contains("replaces") && MemoryStore.TotalChars(MemoryStore.All(cfg)) <= MemoryStore.MaxTotalChars);
+                full.StartsWith("Not saved: the memory is full") && full.Contains("replaces") && MemoryStore.TotalChars(MemoryStore.All(cfg)) <= MemoryStore.MaxTotal(cfg));
             Check("helper agents see the entries as notes (read-only)", SystemPrompt.BuildSubtask(cfg).Contains("# Notes from earlier chats") && !SystemPrompt.BuildSubtask(cfg).Contains("save_memory"));
 
             // 6. retention: entries not updated within the period are left out and deleted
@@ -1710,6 +1710,163 @@ namespace PlsqlDevAgent.Harness
             }
         }
 
+        /// <summary>
+        /// 0.11.0: the theme follows PL/SQL Developer's own setting, the status line before the model's turn (the @-mentioned
+        /// objects are read from the database – not "waiting for the model"), the MCP access token field, the memory size.
+        /// </summary>
+        private async Task Release0110Checks()
+        {
+            // 1. theme: PL/SQL Developer's color theme mode, stored as the index of its list or as text
+            Check("the IDE's color theme mode is understood as index or text (Auto, Light, Dark)",
+                IdeTheme.ParseMode(1) == IdeTheme.Light && IdeTheme.ParseMode(2) == IdeTheme.Dark && IdeTheme.ParseMode(0) == IdeTheme.Auto
+                && IdeTheme.ParseMode("Dark") == IdeTheme.Dark && IdeTheme.ParseMode("Light") == IdeTheme.Light && IdeTheme.ParseMode("2") == IdeTheme.Dark
+                && IdeTheme.ParseMode("Auto") == IdeTheme.Auto && IdeTheme.ParseMode(null) == null
+                && new IdeTheme.Setting { Mode = IdeTheme.Dark }.Dark == true && new IdeTheme.Setting { Mode = IdeTheme.Light }.Dark == false
+                && new IdeTheme.Setting { Mode = IdeTheme.Auto }.Dark == null && new IdeTheme.Setting().Dark == null);
+            const string testKey = @"Software\Allround Automations\PL/SQL Developer 98"; // a version that does not exist
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(testKey + @"\Options"))
+                {
+                    k.SetValue("ThemeMode", 2, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("ThemeDarkStyle", "Windows 11 Dark");
+                }
+                var read = IdeTheme.Read(9800);
+                Check("the setting is read from the registry key of the IDE's version: " + read.Describe(),
+                    read.Dark == true && read.DarkStyle == "Windows 11 Dark" && read.Key.EndsWith(@"PL/SQL Developer 98\Options"));
+            }
+            finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(testKey, false); }
+            var missing = IdeTheme.Read(9700);
+            Check("no setting (the IDE's default Auto): the Windows app mode decides, like in the IDE", missing.Mode == null && missing.Dark == null);
+
+            Plugin.Instance.OnMenuClick(Bootstrap.MiSettings);
+            await Task.Delay(800);
+            var themeDesc = await Js("document.getElementById('Theme').parentElement.querySelector('.s-desc').innerText");
+            Check("the theme setting says what \"Same as PL/SQL Developer\" means: " + themeDesc, themeDesc.Contains("color theme mode") && themeDesc.Contains("Windows app mode"));
+
+            // 2. memory size: a setting within its limits, and save_memory keeps to it
+            var memField = await Js("document.getElementById('MemoryMaxChars').value");
+            await Js("document.getElementById('MemoryMaxChars').value = '20000'; document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(1000);
+            int savedMax = AgentConfig.Load().MemoryMaxChars;
+            Plugin.Instance.OnMenuClick(Bootstrap.MiSettings);
+            await Task.Delay(800);
+            await Js("document.getElementById('MemoryMaxChars').value = '500'; document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(1000);
+            var cfg = AgentConfig.Load();
+            Check($"Memory Size: shown ({memField}), saved ({savedMax}), kept within its limits ({cfg.MemoryMaxChars})",
+                memField == "20000" && savedMax == 20000 && cfg.MemoryMaxChars == 2000);
+            MemoryStore.DeleteAll();
+            var save = ToolRegistry.All().First(t => t.Name == "save_memory");
+            var ctx = new ToolContext { Config = cfg };
+            string last = "";
+            for (int i = 0; i < 3; i++)
+                last = await save.ExecuteAsync(Newtonsoft.Json.Linq.JObject.FromObject(new { memory = $"Harness memory size topic {i}: " + new string((char)('a' + i), 700), kind = "technique" }), ctx);
+            Check("the memory holds no more than its size: " + last.Substring(0, Math.Min(70, last.Length)),
+                last.StartsWith("Not saved: the memory is full") && last.Contains("of 2000 characters") && MemoryStore.TotalChars(MemoryStore.All(cfg)) <= 2000);
+            MemoryStore.DeleteAll();
+            cfg.MemoryMaxChars = MemoryStore.DefaultMaxTotalChars;
+            cfg.Save();
+            _chat.ApplyConfigForTest(c => c.MemoryMaxChars = MemoryStore.DefaultMaxTotalChars);
+
+            // 3. MCP: the access token without "Bearer"; a stored header line is shown as token; token + Authorization header: one of them
+            if (Mcp != null)
+            {
+                _chat.ApplyConfigForTest(c => c.McpServers = new System.Collections.Generic.List<McpServerConfig>());
+                Plugin.Instance.OnMenuClick(Bootstrap.MiSettings);
+                // the settings render the list again when they arrive, and the team configuration is read afterwards: wait for both
+                for (int i = 0; i < 40 && await Js("mcpTeamLoaded || !document.getElementById('McpConfigPath').value.trim() ? 'y' : 'n'") != "y"; i++) await Task.Delay(200);
+                await Task.Delay(800);
+                // in a function: a top-level const of an earlier check (McpChecks) would make this script fail as a whole
+                await Js("(() => { document.getElementById('btnAddMcp').click(); const c = [...document.querySelectorAll('#mcpList .mcp-server')].pop(); " +
+                         "c.querySelector('.mcp-name').value = 'tokentest'; c.querySelector('.mcp-url').value = " + JsonConvert.SerializeObject(Mcp.Url("/mcp")) + "; " +
+                         "c.querySelector('.mcp-token').value = 'Bearer token-0110'; c.querySelector('.mcp-test').click(); })()");
+                string status = "";
+                for (int i = 0; i < 50 && !status.Contains("Connected"); i++) { await Task.Delay(200); status = await Js("(mcpCardByName('tokentest') || document).querySelector('.mcp-status').textContent"); }
+                var composed = await Js("readMcpCard(mcpCardByName('tokentest'), true).Headers");
+                Check($"MCP access token: a pasted \"Bearer\" is dropped, the token is sent as Authorization: Bearer ({Mcp.LastAuthorization}; {composed})",
+                    status.Contains("Connected") && Mcp.LastAuthorization == "Bearer token-0110" && composed == "Authorization: Bearer token-0110");
+                var split = await Js("(() => { const c = mcpCard({ Name: 'split', Url: 'http://x/mcp', Headers: 'Authorization: Bearer abc123\\nX-Api-Key: k1', Tools: {} }, null); " +
+                                     "return c.querySelector('.mcp-token').value + '|' + c.querySelector('.mcp-headers').value + '|' + mcpHeadersOf(c); })()");
+                Check("a stored \"Authorization: Bearer\" line is shown as the token, other headers stay below it: " + split.Replace("\n", "\\n"),
+                    split == "abc123|X-Api-Key: k1|Authorization: Bearer abc123\nX-Api-Key: k1");
+                await Js("mcpCardByName('tokentest').querySelector('.mcp-headers').value = 'Authorization: Basic eDp5'; document.getElementById('btnSaveSettings').click();");
+                await Task.Delay(700);
+                var error = await Js("document.getElementById('mcpError').textContent");
+                Check("an access token and an Authorization header: not saved, keep one of them: " + error,
+                    error.Contains("there is an access token and an Authorization header") && !AgentConfig.Load().McpServers.Any(s => s.Name == "tokentest"));
+                await Js("document.getElementById('btnCancelSettings').click()");
+                await Task.Delay(400);
+            }
+
+            // 4. the status line before the model's turn: what the plug-in does (here: the @-mentioned objects from the database)
+            await NewChat();
+            await Js("(() => { const o = onHost; onHost = m => { o(m); if (m.type === 'status' || m.type === 'busy' || m.type === 'assistant_start') { " +
+                     "const a = document.querySelector('#hint .act'), d = document.querySelector('#hint .thought'); " +
+                     "window.__st.push(m.type + '=' + (a ? a.textContent : '') + ' – ' + (d ? d.textContent : '')); } }; window.__st = []; })()");
+            await SendAndWait("@EMP_API @EMP Answer briefly: STATUS-LINE");
+            var seen = await Js("window.__st.join('\\n')");
+            var beforeModel = seen.Split('\n').TakeWhile(l => !l.StartsWith("assistant_start")).ToList();
+            Check("before the model's turn the status line says what the plug-in does:\n  " + string.Join("\n  ", beforeModel),
+                seen.StartsWith("busy=Preparing the request") && seen.Contains("status=Looking up the @-mentioned objects – @EMP_API")
+                && seen.Contains("status=Reading the @-mentioned objects from the database – SCOTT.EMP_API, SCOTT.EMP")
+                && seen.Contains("SCOTT.EMP_API, SCOTT.EMP · foreign keys") && !beforeModel.Any(l => l.Contains("Waiting for the model"))
+                && seen.Contains("assistant_start=Waiting for the model"));
+            await Js("onHost({ type: 'busy', value: true }); onHost({ type: 'assistant_start', id: 'st0110' }); onHost({ type: 'status', text: null, detail: 'it first reads the attachments (about 12,000 tokens)' });");
+            var modelLine = await Js("document.querySelector('#hint .act').textContent + ' – ' + document.querySelector('#hint .thought').textContent");
+            await Js("onHost({ type: 'assistant_end', id: 'st0110' }); onHost({ type: 'busy', value: false });");
+            Check("while the model reads large attachments the status line says so: " + modelLine,
+                modelLine == "Waiting for the model – it first reads the attachments (about 12,000 tokens)");
+
+            // 5. a large memory goes into the system prompt only as an index; the entries that match the request are attached,
+            //    read_memory reads others (like Claude Code's MEMORY.md); a small one stays in full
+            var mcfg = AgentConfig.Load();
+            MemoryStore.DeleteAll();
+            MemoryStore.Update(mcfg, list =>
+            {
+                list.Add(new MemoryEntry { Id = "msmall1", Kind = "workflow", Title = "Diff first", Text = "The user wants changes as a diff before compiling.", Created = DateTime.Now, Updated = DateTime.Now });
+                return ("", true);
+            });
+            await NewChat();
+            await SendAndWait("Answer briefly: MEMSMALL");
+            Check("a small memory stays in the system prompt in full: no index, no read_memory, nothing attached",
+                MockLlmServer.LastSystemPrompt.Contains("Diff first: The user wants changes as a diff") && !OfferedNow("read_memory")
+                && !MockLlmServer.LastUserContent.Contains("<memory_entries>"));
+            MemoryStore.Update(mcfg, list =>
+            {
+                for (int i = 0; i < 14; i++)
+                    list.Add(new MemoryEntry { Id = "mfill" + i.ToString("00"), Kind = "technique", Title = "Filler topic " + i, Text = $"Filler entry number {i} about nothing in particular. " + new string('x', 650), Created = DateTime.Now, Updated = DateTime.Now });
+                list.Add(new MemoryEntry { Id = "mrel001", Kind = "environment", Title = "Release scripts of PDA_ORDERS", Text = @"Release scripts for PDA_ORDERS go to \\share\releases\<ticket>; name them REL_<ticket>.sql.", Created = DateTime.Now, Updated = DateTime.Now });
+                list.Add(new MemoryEntry { Id = "mtst001", Kind = "technique", Text = "Unit tests of the invoice packages run with utPLSQL suite INVOICE_TESTS; run them after every change of PKG_INVOICE.", Created = DateTime.Now, Updated = DateTime.Now });
+                return ("", true);
+            });
+            await NewChat();
+            await SendAndWait("Where do the release scripts of PDA_ORDERS go? Answer briefly: MEMINDEX");
+            var sys = MockLlmServer.LastSystemPrompt;
+            var userMsg = MockLlmServer.LastUserContent;
+            Check("a large memory: workflow entries stay in full, of the others only the index (titles; the first sentence for an entry without one)",
+                sys.Contains("an INDEX") && sys.Contains("[mrel001 · ") && sys.Contains("Release scripts of PDA_ORDERS") && !sys.Contains("name them REL_")
+                && sys.Contains("Unit tests of the invoice packages run with utPLSQL suite INVOICE_TESTS") && !sys.Contains("after every change of PKG_INVOICE")
+                && sys.Contains("How the user wants things done (in full):") && sys.Contains("Diff first: The user wants changes as a diff"));
+            var chipsNow = await Js("Array.from(document.querySelectorAll('.msg.user')).pop().innerText");
+            Check("the entry that matches the request is attached in full (no extra model turn), only that one, with a chip: " + chipsNow.Replace("\n", " "),
+                userMsg.Contains("<memory_entries>") && userMsg.Contains("name them REL_<ticket>.sql") && !userMsg.Contains("INVOICE_TESTS")
+                && !userMsg.Contains("Filler entry") && OfferedNow("read_memory") && chipsNow.Contains("Memory · 1 entry"));
+            await SendAndWait("TOOL: read_memory {\"ids\":[\"mtst001\",\"mnope99\"]}");
+            var byId = LastToolResult();
+            await SendAndWait("TOOL: read_memory {\"query\":\"invoice tests\"}");
+            var byQuery = LastToolResult();
+            Check("read_memory reads entries by id (unknown ids are named) and searches by words: " + byQuery.Substring(0, Math.Min(80, byQuery.Length)),
+                byId.Contains("[mtst001 · technique") && byId.Contains("after every change of PKG_INVOICE") && byId.Contains("No entry with the id mnope99")
+                && byQuery.Contains("[mtst001 · ") && !byQuery.Contains("mfill"));
+            Check("helpers get the index and read_memory too", SystemPrompt.BuildSubtask(mcfg).Contains("only their index") && SystemPrompt.BuildSubtask(mcfg).Contains("[mrel001 · "));
+            var saveTool = ToolRegistry.All().First(t => t.Name == "save_memory");
+            var saved = await saveTool.ExecuteAsync(Newtonsoft.Json.Linq.JObject.FromObject(new { title = "Deploy order of views", memory = "Deploy the views before the packages that read them.", kind = "workflow" }), new ToolContext { Config = mcfg });
+            Check("save_memory stores the title for the index: " + saved.Substring(0, Math.Min(40, saved.Length)),
+                saved.StartsWith("Saved memory") && MemoryStore.All(mcfg).Any(e => e.Title == "Deploy order of views") && MemoryStore.PromptSection(mcfg).Contains("Deploy order of views"));
+            MemoryStore.DeleteAll();
+        }
+
         /// <summary>Tool names offered in the most recent main-agent request (any request, not only scripted flows).</summary>
         private static System.Collections.Generic.List<string> OfferedNames() =>
             (string.IsNullOrEmpty(MockLlmServer.LastRequestToolsJson) ? new Newtonsoft.Json.Linq.JArray() : Newtonsoft.Json.Linq.JArray.Parse(MockLlmServer.LastRequestToolsJson))
@@ -1743,14 +1900,14 @@ namespace PlsqlDevAgent.Harness
             var defaults = new AgentConfig();
             int Seconds(string json) => ToolTimeouts.Seconds(Newtonsoft.Json.Linq.JObject.Parse(json), defaults);
             Check("a call without timeout_seconds waits the default; the model's value stays between 5 s and the maximum",
-                Seconds("{}") == 300 && Seconds("{\"timeout_seconds\":120}") == 120 && Seconds("{\"timeout_seconds\":99999}") == 1800
-                && Seconds("{\"timeout_seconds\":1}") == 5 && Seconds("{\"timeout_seconds\":\"abc\"}") == 300
+                Seconds("{}") == 60 && Seconds("{\"timeout_seconds\":120}") == 120 && Seconds("{\"timeout_seconds\":99999}") == 1800
+                && Seconds("{\"timeout_seconds\":1}") == 5 && Seconds("{\"timeout_seconds\":\"abc\"}") == 60
                 && ToolTimeouts.Seconds(new Newtonsoft.Json.Linq.JObject(), defaults, "run_subtask") == 1800);
             var toolsJson = Newtonsoft.Json.Linq.JArray.Parse(MockLlmServer.LastRequestToolsJson);
             bool Offers(string name) => toolsJson.Any(t => (string)t["function"]["name"] == name && t["function"]["parameters"]?["properties"]?["timeout_seconds"] != null);
             Check("long-running tools offer timeout_seconds, quick ones do not; the system prompt says how to choose it",
                 Offers("run_query") && Offers("execute_sql") && Offers("run_subtask") && Offers("compile_plsql") && !Offers("get_editor_text") && !Offers("update_tasks")
-                && MockLlmServer.LastSystemPrompt.Contains("accept timeout_seconds") && MockLlmServer.LastSystemPrompt.Contains("Without it a call waits 300 s"));
+                && MockLlmServer.LastSystemPrompt.Contains("accept timeout_seconds") && MockLlmServer.LastSystemPrompt.Contains("Without it a call waits 60 s"));
 
             var watch = System.Diagnostics.Stopwatch.StartNew();
             await NewChat();
@@ -2900,8 +3057,13 @@ namespace PlsqlDevAgent.Harness
                 // 4. a query Oracle estimates as slow asks first; declined it does not run, approved it runs with the row limit inside
                 _ide.EstimateSeconds = 120;
                 await Js("clearInterval(window.__autoApprove)");
-                const string slowSql = "TOOL: run_query {\"sql\":\"select * from emp order by sal desc\"}";
                 bool Ran(int from) => ExecutedSince(from).Any(s => Plain(s).StartsWith("select * from (") && s.Contains("order by sal desc") && s.Contains("rownum <= "));
+                // without timeout_seconds the call waits the default (60 s): a query estimated longer is not started at all
+                q = ExecutedCount();
+                await SendAndWait("TOOL: run_query {\"sql\":\"select * from emp order by sal desc\"}");
+                Check("a query estimated longer than the default timeout (60 s) is not started; the model is told to set timeout_seconds: " + LastToolResult().Substring(0, Math.Min(90, LastToolResult().Length)),
+                    !Ran(q) && LastToolResult().StartsWith("Not executed: Oracle estimates about 2 min") && LastToolResult().Contains("more than the 60 s this call waits"));
+                const string slowSql = "TOOL: run_query {\"sql\":\"select * from emp order by sal desc\",\"timeout_seconds\":300}";
                 q = ExecutedCount();
                 await Submit(slowSql);
                 bool asked = await WaitForCard();

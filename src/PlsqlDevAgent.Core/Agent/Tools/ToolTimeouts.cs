@@ -39,7 +39,7 @@ namespace PlsqlDevAgent.Agent.Tools
         /// </summary>
         public static bool Applies(AgentTool tool) =>
             tool != null && !(tool is McpTool) && tool.Name != AskUserTool.ToolName && tool.Name != "update_tasks"
-            && tool.Name != SaveMemoryTool.ToolName && tool.Name != LoadSkillTool.ToolName;
+            && tool.Name != SaveMemoryTool.ToolName && tool.Name != ReadMemoryTool.ToolName && tool.Name != LoadSkillTool.ToolName;
 
         public static int MaxSeconds(AgentConfig cfg) => Math.Max(10, cfg.MaxToolTimeoutSeconds);
 

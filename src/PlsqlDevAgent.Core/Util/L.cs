@@ -26,6 +26,9 @@ namespace PlsqlDevAgent.Util
 
         public static void Set(string lang) => Lang = lang == "de" ? "de" : "en";
 
+        /// <summary>For numbers in user-visible texts (1,234 / 1.234).</summary>
+        public static CultureInfo Culture => CultureInfo.GetCultureInfo(German ? "de-DE" : "en-US");
+
         /// <summary>Translates (if a German text exists) and formats.</summary>
         public static string T(string english, params object[] args)
         {
@@ -139,6 +142,28 @@ namespace PlsqlDevAgent.Util
             ["Could not switch the session back to schema {0}, the schema you work in: {1}"] ="Die Sitzung konnte nicht zurück auf Schema {0} umgestellt werden, das Schema, in dem Sie arbeiten: {1}",
             ["The agent stopped with {0} open task(s). Send \"continue\" to let it go on."] = "Der Agent hat mit {0} offenen Aufgabe(n) angehalten. Mit „weiter“ arbeitet er weiter.",
             ["Compacting the conversation…"] = "Unterhaltung wird zusammengefasst…",
+            // status line before the model's turn
+            ["Reading the settings of the external tools (MCP)"] = "Liest die Einstellungen der externen Werkzeuge (MCP)",
+            ["Connecting to the external tools (MCP): {0}"] = "Verbindet mit den externen Werkzeugen (MCP): {0}",
+            ["Reading the editor and the database connection"] = "Liest den Editor und die Datenbankverbindung",
+            ["Reading the database version and settings"] = "Liest Version und Einstellungen der Datenbank",
+            ["it first reads the attachments (about {0} tokens)"] = "es liest zuerst die Anhänge (etwa {0} Tokens)",
+            ["The model summarizes the earlier conversation"] = "Das Modell fasst die bisherige Unterhaltung zusammen",
+            ["Reading {0} from the external tool {1} (MCP)"] = "Liest {0} aus dem externen Werkzeug {1} (MCP)",
+            ["Looking up the @-mentioned objects"] = "Sucht die mit @ genannten Objekte",
+            ["Reading the @-mentioned objects from the database"] = "Liest die mit @ genannten Objekte aus der Datenbank",
+            ["and {0} more"] = "und {0} weitere",
+            ["object status"] = "Objektstatus",
+            ["synonyms"] = "Synonyme",
+            ["references"] = "Referenzen",
+            ["objects that use them"] = "Objekte, die sie verwenden",
+            ["foreign keys"] = "Fremdschlüssel",
+            ["table statistics"] = "Tabellenstatistiken",
+            ["source and columns"] = "Quelltext und Spalten",
+            ["local files"] = "lokale Dateien",
+            ["related tables"] = "verwandte Tabellen",
+            ["calling lines"] = "aufrufende Zeilen",
+            ["related programs"] = "verwandte Programme",
             ["Nothing to compact yet."] = "Noch nichts zum Zusammenfassen.",
             ["Could not reach {0}: {1}"] = "{0} ist nicht erreichbar: {1}",
             ["The request to {0} timed out."] = "Zeitüberschreitung bei der Anfrage an {0}.",
@@ -380,6 +405,9 @@ namespace PlsqlDevAgent.Util
             ["active editor"] = "aktiver Editor",
             ["new window"] = "neues Fenster",
             ["memory"] = "Gedächtnis",
+            ["Memory"] = "Gedächtnis",
+            ["1 entry"] = "1 Eintrag",
+            ["{0} entries"] = "{0} Einträge",
             ["PL/SQL block"] = "PL/SQL-Block",
             ["The file {0} cannot be opened: it no longer exists or is not in the project folder."] =
                 "Die Datei {0} kann nicht geöffnet werden: Sie existiert nicht mehr oder liegt nicht im Projektordner.",

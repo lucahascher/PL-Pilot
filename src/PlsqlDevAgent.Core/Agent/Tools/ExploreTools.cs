@@ -188,6 +188,9 @@ namespace PlsqlDevAgent.Agent.Tools
         /// <summary>Number of objects found so far.</summary>
         public int Count => _roots.Count;
 
+        /// <summary>Called with the part that is read next, e.g. "foreign keys" (status line of @-mentions); may be null.</summary>
+        public Action<string> OnStep;
+
         public void Note(string text) => _notes.Add(text);
 
         // ------------------------------------------------------------------ roots
@@ -280,7 +283,7 @@ namespace PlsqlDevAgent.Agent.Tools
             Step("object status", LoadObjectInfo);
             Step("synonyms", LoadSynonyms);
             Step("references", LoadUses);
-            Step("users", LoadUsedBy);
+            Step("objects that use them", LoadUsedBy);
             Step("foreign keys", LoadDataModel);
             Step("table statistics", () => LoadStats(_roots.Where(r => TableTypes.Contains(r.Obj.Type)).Select(r => (r.Obj.Owner, r.Obj.Name))
                 .Concat(_related.Where(x => TableTypes.Contains(x.Type)).Take(MaxRelatedTables).Select(x => (x.Owner, x.Name)))));
@@ -291,6 +294,7 @@ namespace PlsqlDevAgent.Agent.Tools
             // 2. the objects themselves (at most CoreShare of the budget, in equal shares)
             int coreCap = (int)((_budget - Reserve) * CoreShare);
             int coreUsed = 0;
+            OnStep?.Invoke("source and columns");
             for (int i = 0; i < _roots.Count; i++)
             {
                 _ctx.Cancellation.ThrowIfCancellationRequested();
@@ -335,6 +339,7 @@ namespace PlsqlDevAgent.Agent.Tools
         private void Step(string what, Action action)
         {
             _ctx.Cancellation.ThrowIfCancellationRequested();
+            OnStep?.Invoke(what);
             try { action(); }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) when (ex is OracleSqlException || ex is IdeException || ex is FormatException || ex is IndexOutOfRangeException ||

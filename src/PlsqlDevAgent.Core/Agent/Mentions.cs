@@ -46,7 +46,9 @@ namespace PlsqlDevAgent.Agent
         }
 
         /// <summary>Builds the attachment block for the LLM and a list of chips for the UI.</summary>
-        public static async Task<(string Text, JArray Items)> ResolveAsync(string text, ToolContext ctx)
+        /// <param name="status">The status line (text, detail) while the mentions are read – a dossier of several objects can
+        /// take a while on a slow database; may be null.</param>
+        public static async Task<(string Text, JArray Items)> ResolveAsync(string text, ToolContext ctx, Action<string, string> status = null)
         {
             var mcp = new List<(string Server, string Reference)>();
             if (ctx.Mcp != null)
@@ -63,6 +65,7 @@ namespace PlsqlDevAgent.Agent
             foreach (var (server, reference) in mcp.Take(10))
             {
                 var label = server + ":" + reference;
+                status?.Invoke(Util.L.T("Reading {0} from the external tool {1} (MCP)", "@" + label, server), null);
                 try
                 {
                     var (uri, content) = await ctx.Mcp.ReadMentionAsync(server, reference, ctx.Cancellation).ConfigureAwait(false);
@@ -83,9 +86,11 @@ namespace PlsqlDevAgent.Agent
             // database objects all go into one dossier (shared budget, related objects described once)
             Dossier dossier = null;
             var objects = new List<Db.ObjRef>();
+            var lookup = Util.L.T("Looking up the @-mentioned objects");
             foreach (var mention in mentions.Take(10))
             {
                 string kind = null, label = mention, content = null;
+                status?.Invoke(lookup, "@" + mention);
                 try
                 {
                     var file = ResolveFile(ctx, mention);
@@ -128,6 +133,14 @@ namespace PlsqlDevAgent.Agent
             if (objects.Count > 0)
             {
                 var names = string.Join(", ", objects.Select(o => $"{o.Owner}.{o.Name}"));
+                if (status != null)
+                {
+                    // what is read right now: on a slow database each part can take seconds
+                    var reading = Util.L.T("Reading the @-mentioned objects from the database");
+                    var shown = objects.Count <= 3 ? names : string.Join(", ", objects.Take(3).Select(o => o.Name)) + " " + Util.L.T("and {0} more", objects.Count - 3);
+                    status(reading, shown);
+                    dossier.OnStep = part => status(reading, shown + " · " + Util.L.T(part));
+                }
                 string content;
                 try { content = await Task.Run(() => dossier.Build(), ctx.Cancellation).ConfigureAwait(false); }
                 catch (OperationCanceledException) { throw; }

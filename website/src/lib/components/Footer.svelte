@@ -16,7 +16,6 @@
 			title: 'Docs',
 			links: [
 				{ href: doc('README.md'), label: 'README' },
-				{ href: doc('ANLEITUNG.md'), label: 'Kurzanleitung (Deutsch)' },
 				{ href: doc('SECURITY.md'), label: 'Security model' },
 				{ href: doc('THIRD-PARTY-NOTICES.md'), label: 'Third-party notices' }
 			]

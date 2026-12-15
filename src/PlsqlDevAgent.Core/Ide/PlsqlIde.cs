@@ -30,9 +30,11 @@ namespace PlsqlDevAgent.Ide
         private string _darkLogged;
 
         /// <summary>
-        /// PL/SQL Developer 17 has VCL styles (IDE_GetCurrentStyle) and newer color themes such as
-        /// "Windows 11 Dark" that follow the Windows setting and are not reported by that callback.
-        /// Checked in order: style callback, theme preferences, Windows app theme.
+        /// PL/SQL Developer's color theme. The style callback (IDE_GetCurrentStyle) reported neither a style nor the dark flag
+        /// with version 17 (agent.log: style '' and flag 0 also in a dark IDE), so its own setting decides: the color theme mode Light or Dark
+        /// (<see cref="IdeTheme"/>, registry). In its default mode Auto the IDE uses the Windows app mode, and so does this.
+        /// Checked in order: dark flag of the callback, the IDE's color theme mode, the callback's style name, older theme
+        /// preferences, the Windows app mode.
         /// </summary>
         public bool DarkMode => MainThread.Invoke(() =>
         {
@@ -41,15 +43,16 @@ namespace PlsqlDevAgent.Ide
             int flag = 0;
             string style = "";
             if (IDE_GetCurrentStyle != null) { IDE_GetCurrentStyle(out flag, out var namePtr); style = Str(namePtr); }
+            var setting = IdeTheme.Read(SYS_Version?.Invoke() ?? 0);
 
-            var themePref = ReadPref("ColorTheme") ?? ReadPref("Theme") ?? ReadPref("Style");
-            if (flag != 0 || Contains(style, "dark")) { result = true; source = $"IDE style '{style}'"; }
-            else if (!string.IsNullOrEmpty(style) && !Contains(style, "windows")) { result = false; source = $"IDE style '{style}'"; }
-            else if (themePref != null && (Contains(themePref, "dark") || Contains(themePref, "light")))
+            if (flag != 0) { result = true; source = $"IDE style '{style}' (dark flag)"; }
+            else if (setting.Dark is bool chosen) { result = chosen; source = "IDE color theme mode (" + setting.Describe() + ")"; }
+            else if (!string.IsNullOrEmpty(style) && !Contains(style, "windows")) { result = Contains(style, "dark"); source = $"IDE style '{style}'"; }
+            else if ((ReadPref("ColorTheme") ?? ReadPref("Theme") ?? ReadPref("Style")) is string themePref && (Contains(themePref, "dark") || Contains(themePref, "light")))
             { result = Contains(themePref, "dark"); source = $"IDE theme preference '{themePref}'"; }
-            else { result = WindowsAppsUseDarkTheme(); source = "Windows app theme"; }
+            else { result = IdeTheme.WindowsAppsUseDark(); source = "IDE color theme mode Auto (" + setting.Describe() + ") -> Windows app mode"; }
 
-            var log = $"{source} -> dark={result}";
+            var log = $"{source}; style callback '{style}' flag={flag} -> dark={result}";
             if (_darkLogged != log) { Util.Log.Info("Theme detection: " + log); _darkLogged = log; }
             return result;
         });
@@ -73,16 +76,6 @@ namespace PlsqlDevAgent.Ide
         }
 
         private static bool Contains(string s, string what) => s != null && s.IndexOf(what, StringComparison.OrdinalIgnoreCase) >= 0;
-
-        private static bool WindowsAppsUseDarkTheme()
-        {
-            try
-            {
-                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
-                    return key?.GetValue("AppsUseLightTheme") is int v && v == 0;
-            }
-            catch { return false; }
-        }
 
         public IdeContext GetContext() => MainThread.Invoke(ReadContext);
 

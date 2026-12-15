@@ -515,6 +515,7 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
     <h4>Memory</h4>
     <div class="setting check"><div class="s-title"><span class="s-cat">Memory: </span>Use Memory</div><label><input type="checkbox" id="MemoryEnabled"><span class="s-desc">The agent remembers what makes your daily work faster – how you work, facts about your environment and techniques it worked out with effort – across all chats on this PC (one memory for all chats and projects). It saves entries itself, merges them when it learns more and removes outdated ones; you can also ask it to remember or forget something. The entries are sent with every request. Off: the memory is neither used nor changed; saved entries are kept until you delete them.</span></label></div>
     <div class="setting"><div class="s-title"><span class="s-cat">Memory: </span>Keep Entries (days)</div><div class="s-desc">Entries that were not saved or updated for this many days are deleted. 0 = keep until deleted.</div><input id="MemoryRetentionDays" type="number" min="0" max="3650"></div>
+    <div class="setting"><div class="s-title"><span class="s-cat">Memory: </span>Memory Size (characters)</div><div class="s-desc">How much the memory may hold, all entries together (2,000 to 100,000; one entry has at most 800). Up to 8,000 characters (about 2,000 tokens) all entries go with every request. A larger memory goes only as an index, one title per entry: PL/Pilot adds the entries that match your message, and the agent reads others when it needs them. When it is full, the agent merges or removes entries before it saves new ones.</div><input id="MemoryMaxChars" type="number" min="2000" max="100000" step="1000"></div>
     <div class="setting"><div class="s-title"><span class="s-cat">Memory: </span>Saved Entries</div>
       <div id="memoryInfo" class="s-desc"></div>
       <details id="memoryBox" class="memorybox"><summary id="memorySummary"></summary><div id="memoryList"></div></details>
@@ -553,7 +554,7 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
     <div class="setting"><div class="row" style="align-items:center"><button id="btnDeleteHistory">Delete Saved Chats Now</button><span id="historyResult" class="small"></span></div></div>
 
     <h4>Appearance</h4>
-    <div class="setting"><div class="s-title"><span class="s-cat">Appearance: </span>Theme</div>
+    <div class="setting"><div class="s-title"><span class="s-cat">Appearance: </span>Theme</div><div class="s-desc">Same as PL/SQL Developer: its color theme mode (Preferences, User Interface, Appearance). In its default mode Auto that is the Windows app mode.</div>
       <select id="Theme"><option value="auto">Same as PL/SQL Developer</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
     <div class="setting"><div class="s-title"><span class="s-cat">Appearance: </span>Language</div>
       <div class="s-desc">Language of the chat, the settings and the plug-in menus (menus after restarting PL/SQL Developer).</div>
@@ -636,7 +637,7 @@ const DE = {
   'Click to edit (takes it out of the queue)': 'Klicken zum Bearbeiten (nimmt sie aus der Warteschlange)', 'Remove from the queue': 'Aus der Warteschlange entfernen',
   'runs when the request has finished': 'läuft, wenn die Anfrage fertig ist', 'during the run': 'während der Arbeit',
   'Sent while the agent was working: it read the message after its step and went on with it': 'Gesendet, während der Agent arbeitete: Er hat die Nachricht nach seinem Schritt gelesen und damit weitergearbeitet',
-  'Waiting for the model': 'Warten auf das Modell', 'Thinking': 'Denkt nach', 'Writing': 'Schreibt', 'Writing the answer': 'Schreibt die Antwort', 'Lines {0}–{1} selected': 'Zeilen {0}–{1} markiert', 'Line {0} selected': 'Zeile {0} markiert', '1 line selected': '1 Zeile markiert', '{0} lines selected': '{0} Zeilen markiert', 'Left out: the selection is not sent. Click to send it with your next message.': 'Weggelassen: Die Auswahl wird nicht gesendet. Klicken, um sie mit Ihrer nächsten Nachricht zu senden.', 'The selected text goes with your next message. Click to leave it out.': 'Der markierte Text wird mit Ihrer nächsten Nachricht gesendet. Klicken, um ihn wegzulassen.', 'Changed file – not open in PL/SQL Developer': 'Geänderte Datei – nicht in PL/SQL Developer geöffnet', 'Changed files – not open in PL/SQL Developer': 'Geänderte Dateien – nicht in PL/SQL Developer geöffnet', 'new': 'neu', 'Open': 'Öffnen', 'Opened': 'Geöffnet', 'Open in PL/SQL Developer': 'In PL/SQL Developer öffnen', 'Open all': 'Alle öffnen', 'Preparing {0}': 'Bereitet {0} vor', '{0} characters': '{0} Zeichen', 'Waiting for your approval': 'Wartet auf Ihre Zustimmung',
+  'Preparing the request': 'Bereitet die Anfrage vor', 'Waiting for the model': 'Warten auf das Modell', 'Thinking': 'Denkt nach', 'Writing': 'Schreibt', 'Writing the answer': 'Schreibt die Antwort', 'Lines {0}–{1} selected': 'Zeilen {0}–{1} markiert', 'Line {0} selected': 'Zeile {0} markiert', '1 line selected': '1 Zeile markiert', '{0} lines selected': '{0} Zeilen markiert', 'Left out: the selection is not sent. Click to send it with your next message.': 'Weggelassen: Die Auswahl wird nicht gesendet. Klicken, um sie mit Ihrer nächsten Nachricht zu senden.', 'The selected text goes with your next message. Click to leave it out.': 'Der markierte Text wird mit Ihrer nächsten Nachricht gesendet. Klicken, um ihn wegzulassen.', 'Changed file – not open in PL/SQL Developer': 'Geänderte Datei – nicht in PL/SQL Developer geöffnet', 'Changed files – not open in PL/SQL Developer': 'Geänderte Dateien – nicht in PL/SQL Developer geöffnet', 'new': 'neu', 'Open': 'Öffnen', 'Opened': 'Geöffnet', 'Open in PL/SQL Developer': 'In PL/SQL Developer öffnen', 'Open all': 'Alle öffnen', 'Preparing {0}': 'Bereitet {0} vor', '{0} characters': '{0} Zeichen', 'Waiting for your approval': 'Wartet auf Ihre Zustimmung',
   'Working': 'Arbeitet', 'tokens': 'Tokens', 'Changes: {0}': 'Änderungen: {0}', 'Objects that also have local files are changed here (your choice in this chat). Click to be asked again.': 'Objekte, die es auch als lokale Dateien gibt, werden hier geändert (Ihre Wahl in diesem Chat). Klicken, um erneut gefragt zu werden.', 'Waiting for your answer': 'Wartet auf Ihre Antwort', 'Other answer…': 'Andere Antwort…', 'Answer: {0}': 'Antwort: {0}', 'step {0}': 'Schritt {0}', 'Esc to stop': 'Esc zum Stoppen',
   'Worked {0}': 'Gearbeitet: {0}', '1 model turn': '1 Modell-Durchlauf', '{0} model turns': '{0} Modell-Durchläufe', '1 tool call': '1 Tool-Aufruf', '{0} tool calls': '{0} Tool-Aufrufe',
   'Excluded from the chat: the agent ignores this window and does not read or change it. Click to include it again.':
@@ -796,6 +797,8 @@ const DE = {
     'Der Agent merkt sich, was Ihre tägliche Arbeit schneller macht – wie Sie arbeiten, Fakten über Ihre Umgebung und Techniken, die er sich mühsam erarbeitet hat –, und zwar über alle Chats auf diesem PC hinweg (ein Gedächtnis für alle Chats und Projekte). Er legt Einträge selbst an, führt sie zusammen, wenn er mehr erfährt, und entfernt veraltete; Sie können ihn auch bitten, sich etwas zu merken oder etwas zu vergessen. Die Einträge werden mit jeder Anfrage mitgeschickt. Aus: Das Gedächtnis wird weder verwendet noch verändert; gespeicherte Einträge bleiben erhalten, bis Sie sie löschen.',
   'Keep Entries (days)': 'Einträge aufbewahren (Tage)',
   'Entries that were not saved or updated for this many days are deleted. 0 = keep until deleted.': 'Einträge, die so viele Tage nicht gespeichert oder aktualisiert wurden, werden gelöscht. 0 = aufbewahren, bis sie gelöscht werden.',
+  'Memory Size (characters)': 'Größe des Gedächtnisses (Zeichen)',
+  'How much the memory may hold, all entries together (2,000 to 100,000; one entry has at most 800). Up to 8,000 characters (about 2,000 tokens) all entries go with every request. A larger memory goes only as an index, one title per entry: PL/Pilot adds the entries that match your message, and the agent reads others when it needs them. When it is full, the agent merges or removes entries before it saves new ones.': 'Wie viel das Gedächtnis fassen darf, alle Einträge zusammen (2.000 bis 100.000; ein Eintrag hat höchstens 800). Bis 8.000 Zeichen (etwa 2.000 Tokens) gehen alle Einträge mit jeder Anfrage mit. Ein größeres Gedächtnis geht nur als Inhaltsverzeichnis mit, ein Titel pro Eintrag: PL/Pilot fügt die Einträge hinzu, die zu Ihrer Nachricht passen, und der Agent liest weitere, wenn er sie braucht. Ist es voll, fasst der Agent Einträge zusammen oder entfernt welche, bevor er neue speichert.',
   'Saved Entries': 'Gespeicherte Einträge', 'Delete All Memories': 'Gesamtes Gedächtnis löschen', 'Delete this entry': 'Diesen Eintrag löschen',
   'Workflow': 'Arbeitsweise', 'Environment': 'Umgebung', 'Technique': 'Technik',
   '{0} entries, {1} of {2} characters. File: {3}': '{0} Einträge, {1} von {2} Zeichen. Datei: {3}',
@@ -810,7 +813,7 @@ const DE = {
   'Auto Approve Editor Edits': 'Editor-Änderungen automatisch zulassen', 'Apply editor edits without asking.': 'Editor-Änderungen ohne Rückfrage übernehmen.',
   'Auto Approve SQL': 'SQL automatisch zulassen', 'Execute SQL and compile without asking. DROP, DELETE and TRUNCATE always ask.': 'SQL ohne Rückfrage ausführen und kompilieren. Bei DROP, DELETE und TRUNCATE wird immer gefragt.',
   'Auto Approve File Writes': 'Dateiänderungen automatisch zulassen', 'Write files without asking.': 'Dateien ohne Rückfrage schreiben.',
-  'Appearance': 'Darstellung', 'Appearance:': 'Darstellung:', 'Theme': 'Farbschema', 'Same as PL/SQL Developer': 'Wie PL/SQL Developer', 'Light': 'Hell', 'Dark': 'Dunkel',
+  'Appearance': 'Darstellung', 'Appearance:': 'Darstellung:', 'Theme': 'Farbschema', 'Same as PL/SQL Developer': 'Wie PL/SQL Developer', 'Same as PL/SQL Developer: its color theme mode (Preferences, User Interface, Appearance). In its default mode Auto that is the Windows app mode.': 'Wie PL/SQL Developer: dessen Farbschema-Modus (Einstellungen, Benutzeroberfläche, Darstellung). In seinem Standardmodus „Auto“ ist das der App-Modus von Windows.','Light': 'Hell', 'Dark': 'Dunkel',
   'Language': 'Sprache', 'Language of the chat, the settings and the plug-in menus (menus after restarting PL/SQL Developer).': 'Sprache des Chats, der Einstellungen und der Plug-in-Menüs (Menüs nach Neustart von PL/SQL Developer).',
   'Automatic': 'Automatisch', 'Developer Tools': 'Entwicklertools', 'Enable F12 developer tools (after reopening the window).': 'F12-Entwicklertools aktivieren (nach erneutem Öffnen des Fensters).',
   'Open log': 'Log öffnen', 'Open backups folder': 'Sicherungsordner öffnen', 'Cancel': 'Abbrechen', 'Save': 'Speichern', 'Apply': 'Übernehmen', 'Close': 'Schließen',
@@ -837,11 +840,16 @@ const DE = {
     'Eine mcp.json-Datei oder ein Ordner mit einer solchen, mit den MCP-Servern Ihres Teams, z. B. auf einem Netzlaufwerk (%VARIABLEN% erlaubt). Eine mcp.json neben dem Plug-in wird immer zusätzlich geladen. Die Team-Server stehen unten: Sie können sie ausschalten, eigene Header ergänzen (z. B. Ihr Token) und den Modus jedes Tools ändern.',
   'Reading the team configuration…': 'Team-Konfiguration wird gelesen…', 'Headers of the team configuration: {0}.': 'Header der Team-Konfiguration: {0}.',
   'From the team configuration': 'Aus der Team-Konfiguration', 'Team': 'Team', 'Set in the team configuration': 'In der Team-Konfiguration festgelegt',
-  'Your own HTTP headers, one per line; a header with the same name replaces the one of the team (e.g. your token). Stored encrypted for your Windows user.':
-    'Ihre eigenen HTTP-Header, einer pro Zeile; ein Header mit gleichem Namen ersetzt den des Teams (z. B. Ihr Token). Verschlüsselt für Ihren Windows-Benutzer gespeichert.',
+  'Your access token, if the server needs one: it is sent as "Authorization: Bearer <token>" instead of the team\'s Authorization header. Stored encrypted for your Windows user.':
+    'Ihr Zugriffstoken, falls der Server eines verlangt: Es wird als „Authorization: Bearer <Token>“ gesendet, anstelle des Authorization-Headers des Teams. Verschlüsselt für Ihren Windows-Benutzer gespeichert.',
+  'Access token, if the server needs one: it is sent as "Authorization: Bearer <token>", so enter only the token. Stored encrypted for your Windows user.':
+    'Zugriffstoken, falls der Server eines verlangt: Es wird als „Authorization: Bearer <Token>“ gesendet, tragen Sie also nur das Token ein. Verschlüsselt für Ihren Windows-Benutzer gespeichert.',
+  'Token (without "Bearer")': 'Token (ohne „Bearer“)',
+  'Your own further HTTP headers, one per line; a header with the same name replaces the one of the team.': 'Ihre eigenen weiteren HTTP-Header, einer pro Zeile; ein Header mit gleichem Namen ersetzt den des Teams.',
+  'Further HTTP headers, only if the server needs them: one per line, e.g. X-Api-Key: …': 'Weitere HTTP-Header, nur falls der Server sie verlangt: einer pro Zeile, z. B. X-Api-Key: …',
+  'MCP server {0}: there is an access token and an Authorization header. Keep only one of them.': 'MCP-Server {0}: Es gibt ein Zugriffstoken und einen Authorization-Header. Behalten Sie nur eines von beiden.',
   'The team configuration already has a server named {0}: choose another name.': 'Die Team-Konfiguration enthält bereits einen Server namens {0}: Bitte einen anderen Namen wählen.',
   'Commands: {0}': 'Befehle: {0}', 'Resources: attach with @{0}:… ({1} resource(s){2})': 'Ressourcen: mit @{0}:… anhängen ({1} Ressource(n){2})',
-  'HTTP headers, one per line (e.g. Authorization: Bearer …). Stored encrypted for your Windows user.': 'HTTP-Header, einer pro Zeile (z. B. Authorization: Bearer …). Verschlüsselt für Ihren Windows-Benutzer gespeichert.',
   'Timeout (s)': 'Zeitlimit (s)', 'Send Windows login': 'Windows-Anmeldung senden',
   'Only for servers that require Windows authentication (NTLM/Kerberos).': 'Nur für Server, die eine Windows-Anmeldung (NTLM/Kerberos) verlangen.',
   'All tools are off: switch on the ones the agent may use.': 'Alle Tools sind aus: Schalten Sie die ein, die der Agent verwenden darf.', 'server: read-only': 'Server: nur lesend', 'server: changes data': 'Server: ändert Daten',
@@ -1200,7 +1208,7 @@ function showRun() {
     : run.act === 'question' ? t('Waiting for your answer')
     : t('Working');
   const tokens = run.chars > 0 ? ' · ~' + fmtTokens(Math.round(run.chars / 3.5)) + ' ' + t('tokens') : '';
-  const detail = run.act === 'think' ? run.thought : run.act === 'tool' || run.act === 'prepare' ? run.sub : '';
+  const detail = run.act === 'think' ? run.thought : run.act === 'tool' || run.act === 'prepare' || run.act === 'model' ? run.sub : '';
   // the elements are created once per request and only their texts change: re-creating the spinner on every
   // update (each streamed chunk, each second) restarted its animation, so it jumped instead of turning
   const hint = $('hint');
@@ -1252,8 +1260,19 @@ function runWriting(m) {
 function fmtChars(n) {
   return n < 1000 ? t('{0} characters', n) : (n / 1024).toFixed(n < 10240 ? 1 : 0).replace('.', lang === 'de' ? ',' : '.') + ' KB';
 }
+/**
+ * What the plug-in itself does (before the model's turn: MCP servers, @-mentioned objects from the database, …), so a
+ * slow database is not taken for a slow model. Without text: only the detail of the current activity.
+ */
+function runStatus(m) {
+  if (!run) return;
+  if (m.text) runAct('prepare', m.text);
+  run.sub = m.detail || '';
+  showRun();
+}
 function startRun() {
-  run = { start: Date.now(), act: 'model', actStart: Date.now(), detail: '', sub: '', steps: 0, tools: 0, chars: 0, thought: '', thoughtBuf: '' };
+  // until the first model turn starts the plug-in prepares the request (the status messages say what exactly)
+  run = { start: Date.now(), act: 'prepare', actStart: Date.now(), detail: t('Preparing the request'), sub: '', steps: 0, tools: 0, chars: 0, thought: '', thoughtBuf: '' };
   clearInterval(runTimer);
   runTimer = setInterval(showRun, 1000);
   showRun();
@@ -1501,7 +1520,11 @@ function addAttachments(items) {
   const users = messagesEl.querySelectorAll('.msg.user');
   const target = users[users.length - 1]; if (!target) return;
   const chips = el('div', 'chips');
-  items.forEach(it => chips.appendChild(el('span', 'chip' + (it.ok ? '' : ' bad'), icon('attach') + esc(it.label) + (it.detail ? ' · ' + esc(it.detail) : ''))));
+  items.forEach(it => {
+    const chip = el('span', 'chip' + (it.ok ? '' : ' bad'), icon('attach') + esc(it.label) + (it.detail ? ' · ' + esc(it.detail) : ''));
+    if (it.tip) chip.title = it.tip; // e.g. the titles of the memory entries that were attached
+    chips.appendChild(chip);
+  });
   target.appendChild(chips);
   follow();
 }
@@ -1976,7 +1999,7 @@ const FIELDS = ['BaseUrl', 'ApiKey', 'Model', 'Temperature', 'MaxTokens', 'Conte
   'UseSystemProxy', 'TrustedCertificates', 'RequestUsage', 'WorkspaceDir', 'ExtraInstructions', 'CompanyRulesPath', 'CompanyRulesEnabled', 'SkillsEnabled', 'SkillsPath', 'SkillsWindowsLogin',
   'McpConfigPath', 'CustomCommands', 'MaxSteps', 'AutoContinue', 'MaxAutoContinues', 'SubtaskMaxSteps', 'SubtaskModel',
   'MaxQueryRows', 'ConfirmSlowQuerySeconds', 'ToolTimeoutSeconds', 'MaxToolTimeoutSeconds', 'CompilerWarnings', 'MentionSuggestions', 'ProtectedConnections', 'BackupBeforeChanges',
-  'SaveChatHistory', 'ChatHistoryContent', 'ChatRetentionDays', 'BackupRetentionDays', 'LogRetentionDays', 'MemoryEnabled', 'MemoryRetentionDays',
+  'SaveChatHistory', 'ChatHistoryContent', 'ChatRetentionDays', 'BackupRetentionDays', 'LogRetentionDays', 'MemoryEnabled', 'MemoryRetentionDays', 'MemoryMaxChars',
   'ReadOnlyMode', 'SeparateSession', 'AllowChangesInMainSession', 'UseDbaViews', 'DisableParallel', 'AutoApproveEditorEdits', 'AutoApproveSql', 'AutoApproveFileWrites', 'DevTools', 'Theme', 'Language'];
 let settingsBase = {};
 function openSettings(cfg) {
@@ -2109,7 +2132,10 @@ function renderMemories(m) {
   items.forEach(it => {
     const row = el('div', 'mem');
     row.appendChild(el('span', 'mmeta', esc(t(MEMORY_KINDS[it.kind] || it.kind)) + '<br>' + esc(it.updated)));
-    const text = el('span', 'mtext'); text.textContent = it.text; row.appendChild(text);
+    const text = el('span', 'mtext');
+    if (it.title) { const b = document.createElement('b'); b.textContent = it.title; text.appendChild(b); text.appendChild(document.createElement('br')); }
+    text.appendChild(document.createTextNode(it.text));
+    row.appendChild(text);
     const x = el('button', 'icon', icon('trash'));
     x.title = t('Delete this entry');
     x.onclick = () => { x.disabled = true; send({ type: 'memory_delete', id: it.id }); };
@@ -2232,9 +2258,12 @@ function mcpCard(s, team) {
     '<span style="flex:1"></span><button class="mcp-test">' + esc(t('Test')) + '</button>' +
     (team ? '' : '<button class="mcp-remove" title="' + esc(t('Remove this server')) + '">' + esc(t('Remove')) + '</button>') + '</div>' +
     '<div class="row"><input class="mcp-url" placeholder="http://server:8000/mcp"></div>' +
-    '<div class="lbl">' + esc(team ? t('Your own HTTP headers, one per line; a header with the same name replaces the one of the team (e.g. your token). Stored encrypted for your Windows user.') + teamHeaders
-                             : t('HTTP headers, one per line (e.g. Authorization: Bearer …). Stored encrypted for your Windows user.')) + '</div>' +
-    '<textarea class="mcp-headers secret" rows="2" spellcheck="false" placeholder="Authorization: Bearer …"></textarea>' +
+    '<div class="lbl">' + esc(team ? t('Your access token, if the server needs one: it is sent as "Authorization: Bearer <token>" instead of the team\'s Authorization header. Stored encrypted for your Windows user.')
+                             : t('Access token, if the server needs one: it is sent as "Authorization: Bearer <token>", so enter only the token. Stored encrypted for your Windows user.')) + '</div>' +
+    '<div class="row"><input class="mcp-token secret" spellcheck="false" autocomplete="off" placeholder="' + esc(t('Token (without "Bearer")')) + '"></div>' +
+    '<div class="lbl">' + esc(team ? t('Your own further HTTP headers, one per line; a header with the same name replaces the one of the team.') + teamHeaders
+                             : t('Further HTTP headers, only if the server needs them: one per line, e.g. X-Api-Key: …')) + '</div>' +
+    '<textarea class="mcp-headers secret" rows="2" spellcheck="false" placeholder="X-Api-Key: …"></textarea>' +
     '<div class="row"><span class="small">' + esc(t('Timeout (s)')) + '</span><input class="mcp-timeout" type="number" min="10" max="3600">' +
     '<label title="' + esc(t('Only for servers that require Windows authentication (NTLM/Kerberos).')) + '"><input type="checkbox" class="mcp-winlogin"> ' + esc(t('Send Windows login')) + '</label></div>' +
     '<div class="mcp-status"></div><div class="mcp-offers"></div><div class="mcp-tools"></div>';
@@ -2242,7 +2271,9 @@ function mcpCard(s, team) {
   q('.mcp-enabled').checked = s.Enabled !== false;
   q('.mcp-name').value = s.Name || '';
   q('.mcp-url').value = s.Url || '';
-  q('.mcp-headers').value = s.Headers || '';
+  const headers = splitMcpHeaders(s.Headers);
+  q('.mcp-token').value = headers.token;
+  q('.mcp-headers').value = headers.rest;
   q('.mcp-timeout').value = s.TimeoutSeconds || 300;
   q('.mcp-winlogin').checked = !!s.WindowsLogin;
   if (team) ['.mcp-name', '.mcp-url', '.mcp-timeout', '.mcp-winlogin'].forEach(c => { q(c).disabled = true; q(c).title = t('Set in the team configuration'); });
@@ -2254,6 +2285,35 @@ function mcpCard(s, team) {
   if (s.Name && s.Url) setMcpStatus(card, s.Enabled === false ? t('Disabled: the agent does not use this server.') : t('Not connected yet. Use Test to check the connection and list the tools.'), '');
   renderMcpTools(card);
   return card;
+}
+/**
+ * The headers are stored as lines "Name: value". The token field holds the value of an "Authorization: Bearer …" line
+ * (most servers want exactly that, and the prefix confuses users); everything else stays in the headers box.
+ */
+const BEARER_LINE = /^\s*Authorization\s*:\s*Bearer\s+(\S.*?)\s*$/i;
+function splitMcpHeaders(text) {
+  let token = '';
+  const rest = [];
+  String(text || '').split(/\r?\n/).forEach(line => {
+    const m = !token && line.match(BEARER_LINE);
+    if (m) token = m[1]; else rest.push(line);
+  });
+  return { token, rest: rest.join('\n').trim() };
+}
+/** The token as typed or pasted: a whole "Authorization: Bearer …" line or "Bearer …" is accepted too. */
+function cleanMcpToken(token) {
+  return String(token || '').trim().replace(/^Authorization\s*:\s*/i, '').replace(/^Bearer\s+/i, '').trim();
+}
+function mcpHeadersOf(card) {
+  const token = cleanMcpToken(card.querySelector('.mcp-token').value);
+  const rest = card.querySelector('.mcp-headers').value.trim();
+  return [token ? 'Authorization: Bearer ' + token : '', rest].filter(x => x).join('\n');
+}
+/** A token and an Authorization line in the further headers: which one should be sent? (null = fine) */
+function mcpHeaderProblem() {
+  const card = [...document.querySelectorAll('#mcpList .mcp-server')].find(c =>
+    cleanMcpToken(c.querySelector('.mcp-token').value) && /^\s*Authorization\s*:/im.test(c.querySelector('.mcp-headers').value));
+  return card ? t('MCP server {0}: there is an access token and an Authorization header. Keep only one of them.', card.querySelector('.mcp-name').value.trim() || '?') : null;
 }
 function setMcpStatus(card, text, cls) {
   const st = card.querySelector('.mcp-status');
@@ -2295,13 +2355,13 @@ function readMcpCard(card, forTest) {
     if (!st.team || v !== mcpDefaultMode(st, (st.tools || []).find(x => x.name === r.dataset.tool) || { name: r.dataset.tool })) tools[r.dataset.tool] = v;
   });
   if (st.team) {
-    const entry = { Name: st.team.Name, Team: true, Enabled: q('.mcp-enabled').checked, Headers: q('.mcp-headers').value, Tools: tools };
+    const entry = { Name: st.team.Name, Team: true, Enabled: q('.mcp-enabled').checked, Headers: mcpHeadersOf(card), Tools: tools };
     const changed = entry.Enabled !== (st.team.Enabled !== false) || entry.Headers.trim() || Object.keys(tools).length;
     return changed || forTest ? entry : null;
   }
   return {
     Name: q('.mcp-name').value.trim(), Url: q('.mcp-url').value.trim(), Enabled: q('.mcp-enabled').checked,
-    Headers: q('.mcp-headers').value, TimeoutSeconds: +q('.mcp-timeout').value || 300, WindowsLogin: q('.mcp-winlogin').checked, Tools: tools,
+    Headers: mcpHeadersOf(card), TimeoutSeconds: +q('.mcp-timeout').value || 300, WindowsLogin: q('.mcp-winlogin').checked, Tools: tools,
     NewToolsOff: !!st.newOff,
   };
 }
@@ -2360,7 +2420,7 @@ $('McpConfigPath').addEventListener('change', () => { $('mcpTeamInfo').textConte
 $('btnCancelSettings').onclick = closeSettings;
 $('btnCloseSettings').onclick = closeSettings;
 $('btnSaveSettings').onclick = () => {
-  const problem = mcpNameProblem();
+  const problem = mcpNameProblem() || mcpHeaderProblem();
   if (problem) { $('mcpError').textContent = problem; $('mcpError').scrollIntoView({ block: 'nearest' }); return; }
   send({ type: 'save_settings', config: readSettings() });
 };
@@ -2439,6 +2499,7 @@ function onHost(m) {
     }
     case 'tool_start': toolStart(m); break;
     case 'tool_writing': runWriting(m); break;
+    case 'status': runStatus(m); break;
     case 'files_changed': filesChanged(m); break;
     case 'selection': setSelection(m.sel || null); break;
     case 'tool_end': toolEnd(m); break;

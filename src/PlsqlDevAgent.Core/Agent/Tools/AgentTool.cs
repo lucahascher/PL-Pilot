@@ -481,6 +481,7 @@ namespace PlsqlDevAgent.Agent.Tools
             new AskUserTool(),
             new LoadSkillTool(),
             new SaveMemoryTool(),
+            new ReadMemoryTool(),
             // IDE
             new GetIdeContextTool(),
             new GetEditorTextTool(),

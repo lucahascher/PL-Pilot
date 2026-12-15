@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Builds PL/Pilot (technical name PlsqlDevAgent) into .\dist and creates .\dist\PLPilot.zip
+  Builds PL/Pilot (technical name PlsqlDevAgent) into .\dist and creates .\dist\PLPilot.zip, its SHA-256
+  checksum .\dist\PLPilot.zip.sha256 and the SBOM .\dist\PLPilot.cdx.json (publish all three with a release).
 
   Requirements (build machine only): .NET SDK 6+ and Visual Studio / Build Tools with the C++ workload.
   With -ShimFrom the C++ step is skipped and only the .NET SDK is needed: the small native loader
@@ -178,13 +179,18 @@ Remove-Item (Join-Path $pluginDir "PlsqlDevAgent.exp"), (Join-Path $pluginDir "P
 # install.ps1 contains German text: Windows PowerShell 5.1 needs a UTF-8 BOM to read it correctly
 $installText = [IO.File]::ReadAllText((Join-Path $root "install.ps1"), [Text.Encoding]::UTF8)
 [IO.File]::WriteAllText((Join-Path $dist "install.ps1"), $installText, (New-Object Text.UTF8Encoding($true)))
-Copy-Item (Join-Path $root "README.md"), (Join-Path $root "ANLEITUNG.md"), (Join-Path $root "LICENSE"), (Join-Path $root "THIRD-PARTY-NOTICES.md") $dist
+Copy-Item (Join-Path $root "README.md"), (Join-Path $root "LICENSE"), (Join-Path $root "THIRD-PARTY-NOTICES.md") $dist
 # SBOM (CycloneDX) of exactly this build, e.g. for Dependency-Track: next to the zip and inside it
 $sbom = Join-Path $dist "PLPilot.cdx.json"
 & (Join-Path $root "tools\New-Sbom.ps1") -Root $root -PluginDir $pluginDir -Out $sbom
 $zip = Join-Path $dist "PLPilot.zip"
-Compress-Archive -Path (Join-Path $dist "PlugIns"), (Join-Path $dist "install.ps1"), (Join-Path $dist "README.md"), (Join-Path $dist "ANLEITUNG.md"), (Join-Path $dist "LICENSE"), (Join-Path $dist "THIRD-PARTY-NOTICES.md"), $sbom -DestinationPath $zip
+Compress-Archive -Path (Join-Path $dist "PlugIns"), (Join-Path $dist "install.ps1"), (Join-Path $dist "README.md"), (Join-Path $dist "LICENSE"), (Join-Path $dist "THIRD-PARTY-NOTICES.md"), $sbom -DestinationPath $zip
+# SHA-256 checksum for the download page / release, in the format of sha256sum ("<hash>  PLPilot.zip"), so users can
+# check that the zip they got is this one: (Get-FileHash .\PLPilot.zip).Hash -eq (Get-Content .\PLPilot.zip.sha256).Split()[0]
+$hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText("$zip.sha256", "$hash  PLPilot.zip`n", (New-Object Text.UTF8Encoding($false)))
 Write-Host "== Done: $zip" -ForegroundColor Green
+Write-Host "   SHA-256: $hash (also in $zip.sha256 - publish it next to the zip)"
 
 if ($DeployTo) {
     Write-Host "== Deploying to $DeployTo" -ForegroundColor Cyan

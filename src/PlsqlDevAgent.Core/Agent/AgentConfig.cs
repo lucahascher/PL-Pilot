@@ -62,7 +62,7 @@ namespace PlsqlDevAgent.Agent
         /// How long the agent waits for one tool call (query, statement, compile, search, helper) when the model does not set
         /// timeout_seconds itself (see Agent/Tools/ToolTimeouts.cs). Waiting for the user's approval does not count.
         /// </summary>
-        public int ToolTimeoutSeconds { get; set; } = 300;
+        public int ToolTimeoutSeconds { get; set; } = 60;
         /// <summary>The longest timeout_seconds the model may choose for one tool call.</summary>
         public int MaxToolTimeoutSeconds { get; set; } = 1800;
         public int MaxToolOutputChars { get; set; } = 40000;
@@ -151,6 +151,11 @@ namespace PlsqlDevAgent.Agent
         public bool MemoryEnabled { get; set; } = true;
         /// <summary>Memory entries not saved or updated for this many days are deleted (0 = keep).</summary>
         public int MemoryRetentionDays { get; set; } = 0;
+        /// <summary>
+        /// Size of the whole memory in characters (all entries together; they go with every request). A full memory takes
+        /// nothing new until the agent merges or removes entries. See <see cref="MemoryStore.MaxTotal"/>.
+        /// </summary>
+        public int MemoryMaxChars { get; set; } = MemoryStore.DefaultMaxTotalChars;
 
         // ---- UI ----
         public int WindowX { get; set; } = -1;

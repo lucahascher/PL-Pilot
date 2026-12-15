@@ -1,5 +1,52 @@
 # PL/Pilot – Release Notes
 
+## 0.11.0 – 2026-12-15
+
+### Changed
+
+- **The theme really follows PL/SQL Developer.** *Theme: Same as PL/SQL Developer* followed the Windows app mode: the
+  IDE's style callback reports no theme in version 17, so the plug-in fell back to Windows. It now reads PL/SQL
+  Developer's own setting (*Preferences → User Interface → Appearance → Color theme mode*, kept in the registry under
+  `Options`): *Light* and *Dark* are used as chosen, and in *Auto* – the IDE's default – the Windows app mode, like the
+  IDE itself. The IDE applies a change after a restart, and so does the plug-in.
+- **The status line says what the plug-in is doing.** Before the model's first turn the plug-in prepares the request –
+  external tools (MCP), the editor and the connection, the objects you mentioned with `@` (a dossier: several dictionary
+  queries per object) and, after a connection change, the database version. All of that was shown as *Waiting for the
+  model*, so a slow database looked like a slow model. Now the status line shows each step, e.g. *Reading the
+  @-mentioned objects from the database – SCOTT.EMP, SCOTT.DEPT · foreign keys*; when the model then reads large
+  attachments, *Waiting for the model* says so (*it first reads the attachments, about 12,000 tokens*).
+- **MCP: access token without "Bearer".** An MCP server card has an *Access token* field: enter only the token, it is
+  sent as `Authorization: Bearer <token>`. Other headers go into the field below it. Saved settings and team files are
+  unchanged (the token is stored as that header line), and a pasted `Bearer …` or whole header line is accepted too.
+- **A larger memory, read on demand.** *Settings → Memory → Memory Size* sets how much the memory holds (2,000–100,000
+  characters, now 20,000 by default instead of a fixed 8,000). Up to 8,000 characters everything goes into the system
+  prompt as before. In a larger memory only the entries about how you want things done (*workflow*, up to 4,000
+  characters) stay there in full – they apply to every task – and all others go there only as an index, one title per
+  entry, like Claude Code's `MEMORY.md`:
+  - PL/Pilot attaches the entries that match your message in full (words of the message and the `@`-mentioned objects,
+    rare words such as table names count most; at most 5 entries). This needs no extra model turn; the chip *Memory ·
+    n entries* under your message shows it, its tooltip the titles.
+  - The agent reads further entries with the new tool `read_memory` (by id, or searched by words; a search without hits
+    lists the titles to choose from) when a title suggests they matter. Helper agents get the same.
+  - `save_memory` takes a `title` that names what the entry answers; older entries without one are listed with their
+    first sentence. The settings show the titles.
+  - Tested with real models (local Ollama): a formatting rule (workflow) was followed, an entry matching the question
+    was attached and answered without a lookup; a German question about an English entry was answered by qwen3.8 through
+    the index (`read_memory` by title), while gemma4:12b searched the database instead – the index works as well as
+    the model uses it.
+- **Tool timeout 60 s by default** (was 300 s): a tool call the agent sets no `timeout_seconds` for waits at most a
+  minute. The agent still chooses longer timeouts for calls it expects to take long (up to *Longest Tool Timeout*,
+  1,800 s), and helper agents keep the longest timeout. A value you set yourself is kept. MCP servers keep their own
+  timeout (300 s).
+- **German guide removed.** `ANLEITUNG.md` is no longer part of the repository and the zip; the README is the one
+  documentation.
+
+### Build
+
+- `build.ps1` also writes `dist\PLPilot.zip.sha256`, the SHA-256 checksum of the zip (`<hash>  PLPilot.zip`). Publish it
+  next to the zip; the download page links it and shows how to check a download:
+  `(Get-FileHash .\PLPilot.zip).Hash -eq (Get-Content .\PLPilot.zip.sha256).Split()[0]`.
+
 ## 0.10.0 – 2026-12-12
 
 Findings of a company security review, three points from daily use, a build that needs only the .NET SDK, and an SBOM.

@@ -92,8 +92,13 @@ It was written for locked-down company PCs: it installs **without administrator 
 
 ### Install (no admin rights needed)
 
-1. Download `PLPilot.zip` from the [latest release](https://github.com/lucahascher/PL-Pilot/releases/latest)
-   (or [build it yourself](#building-from-source)) and extract it.
+1. Download `PLPilot.zip` and its checksum `PLPilot.zip.sha256` from the
+   [latest release](https://github.com/lucahascher/PL-Pilot/releases/latest) (or [build it yourself](#building-from-source)).
+   Check that the zip is exactly the published one — this prints `True`:
+   ```powershell
+   (Get-FileHash .\PLPilot.zip).Hash -eq (Get-Content .\PLPilot.zip.sha256).Split()[0]
+   ```
+   Then extract it.
 2. Run the installer for your user:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1
@@ -130,7 +135,10 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
 
 ## Using PL/Pilot
 
-- **Chat:** *PL-Pilot → Chat*. The chat window follows PL/SQL Developer's light/dark theme.
+- **Chat:** *PL-Pilot → Chat*. The chat window follows PL/SQL Developer's color theme mode (*Preferences → User
+  Interface → Appearance*): Light or Dark, and in its default mode *Auto* the Windows app mode, like the IDE itself.
+  While a request is prepared, the status line says what the plug-in does (e.g. *Reading the @-mentioned objects from
+  the database*); *Waiting for the model* only means the model.
 - **Ask about code:** select code and use *Ask about Selection*, or right-click in an editor → *Ask PL/Pilot*;
   right-click an object in the Object Browser → *Ask PL/Pilot about this object*.
 - **Commands:** type `/` — `/explain`, `/review`, `/document`, `/test`, `/optimize`, `/fix`, `/compact`,
@@ -173,16 +181,21 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
   environment (which schema holds what, how you deploy and test) and techniques it worked out with effort — in one
   memory for all chats and projects on this PC. It saves entries with `save_memory` on its own — right away when you
   correct it or say how you want things done, and at the end of a larger task — and keeps the memory tidy: one topic per entry, a new entry on a known topic replaces the old one (saving a similar
-  entry makes it merge them), outdated entries are removed, and a full memory (8,000 characters) takes nothing new
-  until it has been consolidated. Say "remember …" or "forget …" to control it yourself. The entries go into the
-  system prompt as notes, not instructions; helper agents see them too. *Settings → Memory* lists and deletes them
-  and switches the memory off.
+  entry makes it merge them), outdated entries are removed, and a full memory (20,000 characters by default, see
+  *Settings → Memory → Memory Size*) takes nothing new until it has been consolidated. Say "remember …" or "forget …"
+  to control it yourself. Each entry has a short title. Up to 8,000 characters all entries go into the system prompt
+  as notes, not instructions. In a larger memory the entries about how you want things done (*workflow*) stay there in
+  full (up to 4,000 characters), all others only as an **index** (one title per entry): PL/Pilot attaches the entries
+  whose words match your message (and the objects you mention with `@`) in full – the chip *Memory · 2 entries* shows
+  it – and the agent reads further entries with `read_memory` when a title suggests they matter. How well that last
+  step works depends on the model (tested: qwen3.8 found an entry by its title across languages, gemma4:12b did not
+  look). Helper agents see the memory the same way. *Settings → Memory* lists and deletes them and switches the memory off.
 - **Selection in the editor:** select lines in the active editor and *Lines 12–30 selected* appears above the input;
   the selected text goes with your next message (click the chip to leave it out).
 - **Timeouts the agent chooses:** long-running calls (queries, statements, compiles, large searches, unit tests,
   helpers) take a `timeout_seconds` the agent sets from the runtime it expects; otherwise *Settings → Agent → Tool
-  Timeout* applies. Waiting for your approval does not count, and a query Oracle estimates longer than its timeout is
-  not started.
+  Timeout* applies (60 s by default; a helper agent gets *Longest Tool Timeout*). Waiting for your approval does not
+  count, and a query Oracle estimates longer than its timeout is not started.
 - **Where it writes:** while the model writes a tool call, the status line shows its target (file, editor window,
   object, statement) and the size so far; files the agent created or changed that are not open in PL/SQL Developer
   are listed at the end of its answer with *Open*.
@@ -309,8 +322,9 @@ database account. See [SECURITY.md](SECURITY.md) for the full model and how to r
   - saved content **without tool results** (default: no query results, file or object contents) or full;
   - **retention** for saved chats (default 30 days), source backups (90) and the log (30);
   - **Delete saved chats now**.
-- *Settings → Memory*: what the agent remembers across chats (`memories.json`, at most 8,000 characters) is sent
-  with every request. It can be switched off, every entry is listed and can be deleted, *Delete All Memories*
+- *Settings → Memory*: what the agent remembers across chats (`memories.json`, at most *Memory Size* characters:
+  20,000 by default, 2,000–100,000) is sent with every request – in full up to 8,000 characters, above that the index
+  of the titles plus the entries that match the request. It can be switched off, every entry is listed and can be deleted, *Delete All Memories*
   removes everything, and *Keep Entries* deletes entries not updated for a number of days. Entries that look like
   passwords or connect strings are refused.
 - Locations: settings in `%APPDATA%\PlsqlDevAgent\config.json`; chats, memories, backups and the log in
@@ -403,8 +417,9 @@ Most settings are self-explanatory in the settings page; a few worth knowing:
   400,000 characters; *Object Dossier* sets a fixed size). A 128k model keeps the old limits; with a 1M model a
   dossier can hold several large packages. The settings page shows the limits in effect.
 - **External tools (MCP):** *Add MCP Server*, enter a short name (it prefixes the tool names), the URL —
-  Streamable HTTP, usually `http://server:port/mcp`, or `…/sse` for older servers — and optional HTTP
-  headers such as `Authorization: Bearer …` (stored encrypted). *Test* connects and lists the tools; set each
+  Streamable HTTP, usually `http://server:port/mcp`, or `…/sse` for older servers — and, if the server needs one,
+  the **access token**: enter only the token, it is sent as `Authorization: Bearer <token>`. Other HTTP headers
+  (e.g. `X-Api-Key: …`) go into the field below it; both are stored encrypted. *Test* connects and lists the tools; set each
   one to *Read*, *Changes data* or *Off*. On a server you add, every tool starts *Off* and the server's own hint
   (read-only or changes data) is shown next to it; switch on only what the agent may use. (Servers of the team
   configuration and servers added before 0.10.0 keep following the server's hints for tools without a mode.) The plug-in
@@ -441,8 +456,7 @@ Most settings are self-explanatory in the settings page; a few worth knowing:
 - **HTTPS:** certificates are validated against the Windows certificate store; if your company CA is not
   installed, the connection test shows the reason and the thumbprints you can trust under
   *Trusted Certificates*. **Use System Proxy** applies the Windows proxy settings.
-- **Language:** English or German (*Automatic* follows PL/SQL Developer, then Windows). A German quick
-  guide for users is in [ANLEITUNG.md](ANLEITUNG.md).
+- **Language:** English or German (*Automatic* follows PL/SQL Developer, then Windows).
 
 ## Building from source
 
@@ -458,11 +472,14 @@ The loader's C++ code has not changed since the first release (only its version 
 prebuilt loader need nothing but the .NET SDK. Optional: Node.js or Bun, used to syntax-check the chat page.
 
 ```powershell
-.\build.ps1                                   # full build -> dist\PLPilot.zip and dist\PLPilot.cdx.json
+.\build.ps1                                   # full build -> dist\PLPilot.zip, .zip.sha256 and dist\PLPilot.cdx.json
 .\build.ps1 -ShimFrom .\PLPilot.zip           # only the .NET SDK: reuse the loader of a release zip
 .\build.ps1 -ShimFrom "$env:LOCALAPPDATA\PlsqlDevAgent\PlugIns"   # ... or of an installed plug-in (or a PlsqlDevAgent.dll)
 .\build.ps1 -DeployTo "$env:LOCALAPPDATA\Programs\PLSQL Developer 17\PlugIns"   # build and copy for local testing
 ```
+
+For a release, attach `dist\PLPilot.zip`, `dist\PLPilot.zip.sha256` (its SHA-256 checksum, `<hash>  PLPilot.zip` as
+`sha256sum` writes it; the download page links it) and `dist\PLPilot.cdx.json`.
 
 ### SBOM (Dependency-Track)
 
@@ -474,7 +491,7 @@ hashes, licenses) and the parts of Windows it runs on (.NET Framework 4.8 with i
 
 ```powershell
 curl.exe -X POST "https://dtrack.example/api/v1/bom" -H "X-Api-Key: $env:DT_API_KEY" `
-  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.10.0" -F "bom=@dist\PLPilot.cdx.json"
+  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.11.0" -F "bom=@dist\PLPilot.cdx.json"
 ```
 
 ### Testing
@@ -487,7 +504,7 @@ curl.exe -X POST "https://dtrack.example/api/v1/bom" -H "X-Api-Key: $env:DT_API_
 - **MCP test server** (`tools\mcp-test-server`): a small ticket system with commit history, built with the
   official MCP Python SDK: `docker build -t plpilot-mcp-test tools/mcp-test-server`, then
   `docker run -d -p 8801:8000 -e MCP_TOKEN=test-token plpilot-mcp-test` (Streamable HTTP,
-  `http://localhost:8801/mcp`, header `Authorization: Bearer test-token`) or with `-e MCP_TRANSPORT=sse`
+  `http://localhost:8801/mcp`, access token `test-token`) or with `-e MCP_TRANSPORT=sse`
   (HTTP+SSE, `…/sse`).
 - **In-IDE self test** against a real PL/SQL Developer and a **test** database (it creates and drops
   objects): set `PLSQLDEVAGENT_AUTOTEST=<output dir>` and `PLSQLDEVAGENT_AUTOTEST_CONNECTION=<USER@DATABASE>`

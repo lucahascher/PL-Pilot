@@ -6,7 +6,7 @@
 	import Rich from '#lib/components/Rich.svelte';
 	import Screenshot from '#lib/components/Screenshot.svelte';
 	import SectionHeading from '#lib/components/SectionHeading.svelte';
-	import { DOWNLOAD_URL, REPO_URL, SITE_URL, doc } from '#lib/site.js';
+	import { CHECKSUM_URL, DOWNLOAD_URL, REPO_URL, SITE_URL, doc } from '#lib/site.js';
 
 	import chatLight from '#lib/assets/screenshots/chat.png';
 	import chatDark from '#lib/assets/screenshots/chat-dark.png';
@@ -172,8 +172,9 @@
 
 	const steps = [
 		{
-			title: 'Download',
-			text: 'Get `PLPilot.zip` from the latest release and extract it.'
+			title: 'Download and check',
+			text: 'Get `PLPilot.zip` and its checksum `PLPilot.zip.sha256` from the latest release. The check prints `True` when the zip is exactly the published one. Then extract it.',
+			code: '(Get-FileHash .\\PLPilot.zip).Hash -eq (Get-Content .\\PLPilot.zip.sha256).Split()[0]'
 		},
 		{
 			title: 'Install for your user',
@@ -530,13 +531,22 @@
 									<Rich text={step.text} />
 								</p>
 								{#if i === 0}
-									<a
-										href={DOWNLOAD_URL}
-										class="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"
-									>
-										Download the latest release
-										<Icon name="chev" class="size-3.5" />
-									</a>
+									<div class="mt-3 flex flex-wrap gap-x-6 gap-y-2">
+										<a
+											href={DOWNLOAD_URL}
+											class="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"
+										>
+											Download the latest release
+											<Icon name="chev" class="size-3.5" />
+										</a>
+										<a
+											href={CHECKSUM_URL}
+											class="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"
+										>
+											SHA-256 checksum
+											<Icon name="chev" class="size-3.5" />
+										</a>
+									</div>
 								{/if}
 							</div>
 						</li>

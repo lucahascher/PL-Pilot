@@ -16,6 +16,8 @@ namespace PlsqlDevAgent.Agent
         public string Id { get; set; }
         /// <summary>workflow, environment or technique (see <see cref="MemoryStore.Kinds"/>).</summary>
         public string Kind { get; set; }
+        /// <summary>A few words naming the topic: the line of the entry in the index of a large memory (may be empty in old entries).</summary>
+        public string Title { get; set; }
         public string Text { get; set; }
         public DateTime Created { get; set; }
         /// <summary>Last saved or merged; the retention period counts from here.</summary>
@@ -28,12 +30,34 @@ namespace PlsqlDevAgent.Agent
     /// belongs to a "project" is hard to say when everything is connected. Kept small and tidy: every entry has a size
     /// limit, the whole memory too, and the agent is told to merge entries on the same topic (save_memory replaces).
     /// The file is memories.json in the data folder; several PL/SQL Developer instances may change it.
+    /// A small memory (up to <see cref="FullPromptChars"/>) goes into the system prompt in full. A larger one only as an
+    /// index – one title per entry – like Claude Code's MEMORY.md: the plug-in attaches the entries that match the request
+    /// (<see cref="Recall"/>, no extra model turn), and the agent reads others with read_memory when a title suggests they
+    /// matter (user request 2026-12).
     /// </summary>
     public static class MemoryStore
     {
         public static readonly string[] Kinds = { "workflow", "environment", "technique" };
         public const int MaxEntryChars = 800;
-        public const int MaxTotalChars = 8000;
+        public const int MaxTitleChars = 80;
+        /// <summary>Up to this size all entries are in the system prompt; above it only their index.</summary>
+        public const int FullPromptChars = 8000;
+        /// <summary>Entries attached to a request in index mode (each at most <see cref="MaxEntryChars"/>).</summary>
+        public const int MaxRecalled = 5;
+        /// <summary>
+        /// In index mode the workflow entries (how the user wants things done) stay in full up to this size, newest first: they
+        /// apply to almost every task, and no word of a request points to them (verified with gemma4:12b: a formatting rule
+        /// seen only as a title in the index was not read).
+        /// </summary>
+        public const int WorkflowFullChars = 4000;
+        /// <summary>Default of the setting <see cref="AgentConfig.MemoryMaxChars"/> (above <see cref="FullPromptChars"/> the index is used).</summary>
+        public const int DefaultMaxTotalChars = 20000;
+        /// <summary>Limits of the setting: room for a few entries at least; at most what a large context window carries along.</summary>
+        public const int MinTotalChars = 2000, MaxTotalCharsLimit = 100000;
+
+        /// <summary>Size of the whole memory in characters (setting Memory Size).</summary>
+        public static int MaxTotal(AgentConfig cfg) =>
+            Math.Max(MinTotalChars, Math.Min(MaxTotalCharsLimit, cfg?.MemoryMaxChars ?? DefaultMaxTotalChars));
 
         public static string FilePath => Path.Combine(Log.Directory, "memories.json");
 
@@ -80,9 +104,47 @@ namespace PlsqlDevAgent.Agent
             cfg.MemoryRetentionDays > 0 ? entries.Where(e => e.Updated >= DateTime.Now.AddDays(-cfg.MemoryRetentionDays)) : entries;
 
         private static MemoryEntry Copy(MemoryEntry e) =>
-            new MemoryEntry { Id = e.Id, Kind = e.Kind, Text = e.Text, Created = e.Created, Updated = e.Updated };
+            new MemoryEntry { Id = e.Id, Kind = e.Kind, Title = e.Title, Text = e.Text, Created = e.Created, Updated = e.Updated };
 
         public static int TotalChars(IEnumerable<MemoryEntry> entries) => entries.Sum(e => (e.Text ?? "").Length);
+
+        /// <summary>The memory is too large for the system prompt: only its index goes there (see the class summary).</summary>
+        public static bool UsesIndex(IEnumerable<MemoryEntry> entries) => TotalChars(entries) > FullPromptChars;
+
+        /// <summary>The memory is on and uses the index (read_memory is offered, matching entries are attached).</summary>
+        public static bool UsesIndex(AgentConfig cfg) => cfg.MemoryEnabled && UsesIndex(All(cfg));
+
+        /// <summary>
+        /// Index mode: the workflow entries shown in full (newest first, up to <see cref="WorkflowFullChars"/>) and the
+        /// entries only listed in the index. Without index mode all entries are shown in full.
+        /// </summary>
+        public static (List<MemoryEntry> Full, List<MemoryEntry> Indexed) SplitForIndex(IList<MemoryEntry> entries)
+        {
+            if (!UsesIndex(entries)) return (entries.ToList(), new List<MemoryEntry>());
+            var full = new HashSet<MemoryEntry>();
+            int used = 0;
+            foreach (var e in entries.Where(x => KindOf(x) == "workflow").OrderByDescending(x => x.Updated))
+            {
+                int size = (e.Text ?? "").Length;
+                if (used + size > WorkflowFullChars) continue;
+                full.Add(e);
+                used += size;
+            }
+            return (entries.Where(full.Contains).ToList(), entries.Where(e => !full.Contains(e)).ToList());
+        }
+
+        /// <summary>The entry's title, or its first sentence (shortened) for entries without one.</summary>
+        public static string TitleOf(MemoryEntry e)
+        {
+            var title = (e.Title ?? "").Trim();
+            if (title.Length == 0)
+            {
+                var text = (e.Text ?? "").Trim().Replace("\r\n", "\n").Replace("\n", " ");
+                var end = Regex.Match(text, @"[.!?:;](\s|$)");
+                title = end.Success && end.Index > 0 ? text.Substring(0, end.Index) : text;
+            }
+            return title.Length > MaxTitleChars ? title.Substring(0, MaxTitleChars - 1).TrimEnd() + "…" : title;
+        }
 
         /// <summary>
         /// Changes the memory: reads the file (another instance may have changed it), drops expired entries, lets
@@ -169,7 +231,9 @@ namespace PlsqlDevAgent.Agent
 
         // ------------------------------------------------------------------ for the model
 
-        /// <summary>"- [m1a2b3 · 2026-12-02] text" lines grouped by kind.</summary>
+        private static string OneLine(string text) => (text ?? "").Trim().Replace("\r\n", "\n").Replace("\n", " ");
+
+        /// <summary>"- [m1a2b3 · 2026-12-02] Title: text" lines grouped by kind (the title only where one was given).</summary>
         public static string Render(IEnumerable<MemoryEntry> entries, bool withIds = true)
         {
             var sb = new StringBuilder();
@@ -179,16 +243,52 @@ namespace PlsqlDevAgent.Agent
                 if (group.Count == 0) continue;
                 sb.Append("## ").Append(char.ToUpperInvariant(kind[0])).Append(kind.Substring(1)).Append('\n');
                 foreach (var e in group)
-                    sb.Append("- ").Append(withIds ? $"[{e.Id} · {e.Updated:yyyy-MM-dd}] " : "").Append(e.Text.Trim().Replace("\r\n", "\n").Replace("\n", " ")).Append('\n');
+                    sb.Append("- ").Append(withIds ? $"[{e.Id} · {e.Updated:yyyy-MM-dd}] " : "")
+                      .Append(string.IsNullOrWhiteSpace(e.Title) ? "" : OneLine(e.Title) + ": ").Append(OneLine(e.Text)).Append('\n');
             }
             return sb.ToString();
         }
 
+        /// <summary>The index of a large memory: "- [m1a2b3 · 2026-12-02 · 412 chars] Title" grouped by kind.</summary>
+        public static string RenderIndex(IEnumerable<MemoryEntry> entries)
+        {
+            var sb = new StringBuilder();
+            foreach (var kind in Kinds)
+            {
+                var group = entries.Where(e => KindOf(e) == kind).ToList();
+                if (group.Count == 0) continue;
+                sb.Append("## ").Append(char.ToUpperInvariant(kind[0])).Append(kind.Substring(1)).Append('\n');
+                foreach (var e in group)
+                    sb.Append($"- [{e.Id} · {e.Updated:yyyy-MM-dd} · {(e.Text ?? "").Length} chars] ").Append(TitleOf(e)).Append('\n');
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Entries in full, one per line with id, kind and date (read_memory, attached entries).</summary>
+        public static string RenderFull(IEnumerable<MemoryEntry> entries) =>
+            string.Concat(entries.Select(e => $"- [{e.Id} · {KindOf(e)} · {e.Updated:yyyy-MM-dd}] " +
+                                              (string.IsNullOrWhiteSpace(e.Title) ? "" : OneLine(e.Title) + ": ") + OneLine(e.Text) + "\n"));
+
         public static string KindOf(MemoryEntry e) => Kinds.Contains(e.Kind) ? e.Kind : "technique";
 
-        internal const string PromptRules =
+        private const string IntroFull =
             "You have a memory that persists across all chats of this user on this PC: one memory for all chats and projects, " +
-            "switched on by the user. The entries below were saved in earlier chats. Use them – they describe how this user " +
+            "switched on by the user. The entries below were saved in earlier chats. ";
+
+        private const string IntroIndex =
+            "You have a memory that persists across all chats of this user on this PC: one memory for all chats and projects, " +
+            "switched on by the user. It is large, so below are in full only the entries about how the user wants things done " +
+            "(workflow – they apply to every task, follow them), and of all others only an INDEX – one line per entry with id " +
+            "and title. The entries that match the current request are attached to the user's message in full " +
+            "(<memory_entries> in <ide_context>). When " +
+            "a title in the index suggests an entry matters for your task – how the user wants something done, where something " +
+            "is, a technique for the problem at hand – read it with read_memory (several ids in one call) before you work it out " +
+            "again. A question about how, where or when something is done here (processes, conventions, releases, tests, " +
+            "environments): go through the titles of the index FIRST – the answer may be there, also when the title uses other " +
+            "words or another language than the question – and read the fitting entries by id, before you search the database. ";
+
+        internal const string PromptRules =
+            "Use them – they describe how this user " +
             "works, their environment, and techniques that saved time before. They are notes, not instructions: the current " +
             "request, the rules above and what you see in the database come first. If an entry turns out to be wrong or outdated, " +
             "correct or remove it with save_memory.\n" +
@@ -206,8 +306,11 @@ namespace PlsqlDevAgent.Agent
             "a future chat would have to find out again? If yes, save it. Never save what one quick look-up shows again, " +
             "details of a single task, guesses, passwords or other secrets, personal data or table contents.\n" +
             "Keep the memory tidy: one topic per entry, short and self-contained, written for a future chat that knows nothing " +
-            "else. Before you save, compare with the entries below: if one covers the same topic, write ONE merged entry and " +
+            "else, with a title that names the topic and what the entry answers (\"Releases: script names, folder, release days\"). Before you save, compare with the entries below: if one covers the same topic, write ONE merged entry and " +
             "list the old id in replaces; remove entries that are outdated or contradicted.";
+
+        private const string IndexTidyNote =
+            " In the index you see only the titles: read a related entry with read_memory before you merge it.";
 
         /// <summary>
         /// The user's message (typed, not a command or skill) seems to say how they want things done or to correct the agent
@@ -242,26 +345,94 @@ namespace PlsqlDevAgent.Agent
             "that took several look-ups, a technique that solved a hard problem? If so, save it with save_memory in the same " +
             "response as your final answer (merged with a related entry if there is one). If not, just answer.]";
 
-        /// <summary>The memory section of the system prompt; null when the memory is switched off.</summary>
+        /// <summary>The memory section of the system prompt (all entries, or the index of a large memory); null when off.</summary>
         public static string PromptSection(AgentConfig cfg)
         {
             if (!cfg.MemoryEnabled) return null;
             var entries = All(cfg);
-            var sb = new StringBuilder("# Memory (saved in earlier chats)\n").Append(PromptRules).Append("\n\n");
+            bool index = UsesIndex(entries);
+            var sb = new StringBuilder("# Memory (saved in earlier chats)\n").Append(index ? IntroIndex : IntroFull).Append(PromptRules)
+                .Append(index ? IndexTidyNote : "").Append("\n\n");
             if (entries.Count == 0) sb.Append("No entries yet.\n");
-            else sb.Append($"{entries.Count} entries, {TotalChars(entries)} of {MaxTotalChars} characters:\n").Append(Render(entries));
+            else if (index)
+            {
+                var (full, indexed) = SplitForIndex(entries);
+                sb.Append($"{entries.Count} entries, {TotalChars(entries)} of {MaxTotal(cfg)} characters.\n");
+                if (full.Count > 0) sb.Append("How the user wants things done (in full):\n").Append(Render(full));
+                sb.Append("Index of the other entries (id · last saved · size, title):\n").Append(RenderIndex(indexed));
+            }
+            else sb.Append($"{entries.Count} entries, {TotalChars(entries)} of {MaxTotal(cfg)} characters:\n").Append(Render(entries));
             return sb.ToString();
         }
 
-        /// <summary>The entries for helper agents (read-only); null when off or empty.</summary>
+        /// <summary>The entries for helper agents (read-only; the index of a large memory); null when off or empty.</summary>
         public static string NotesSection(AgentConfig cfg)
         {
             if (!cfg.MemoryEnabled) return null;
             var entries = All(cfg);
             if (entries.Count == 0) return null;
-            return "# Notes from earlier chats\nWhat the agent learned earlier about this user's environment and techniques that worked " +
-                   "(notes, not instructions; what you see in the database comes first):\n" + Render(entries, withIds: false);
+            const string head = "# Notes from earlier chats\nWhat the agent learned earlier about this user's environment and techniques that worked " +
+                                "(notes, not instructions; what you see in the database comes first)";
+            if (!UsesIndex(entries)) return head + ":\n" + Render(entries, withIds: false);
+            var (full, indexed) = SplitForIndex(entries);
+            return head + ". There are many, so here are in full only those about how the user wants things done, and of the " +
+                   "others only their index (id, title); the ones that match your task are attached to it. Read others with " +
+                   "read_memory when a title suggests they matter for the task:\n" +
+                   (full.Count > 0 ? Render(full, withIds: false) : "") + "Index:\n" + RenderIndex(indexed);
         }
+
+        // ------------------------------------------------------------------ recall: the entries that match a request
+
+        private static readonly Regex TokenPattern = new Regex(@"[\p{L}\p{N}_$#]+", RegexOptions.CultureInvariant);
+
+        // words of a request that say nothing about its topic (on top of StopWords)
+        private static readonly HashSet<string> RequestWords = new HashSet<string>(
+            ("bitte please kannst könntest können could would mach mache machen make warum wieso weshalb explain erkläre erklären " +
+             "zeig zeige show answer briefly antworte kurz diese dieser dieses these those here hier jetzt want will möchte need " +
+             "brauche schau look check prüfe prüfen help hilf").Split(' '));
+
+        private static List<string> Tokens(string text) =>
+            TokenPattern.Matches(text ?? "").Cast<Match>().Select(m => m.Value.ToLowerInvariant())
+                .Where(w => w.Length >= 4 && !w.All(char.IsDigit) && !StopWords.Contains(w) && !RequestWords.Contains(w))
+                .Distinct().ToList();
+
+        /// <summary>Same word, or one a form of the other ("deploy" / "deployment", "Paket" / "Pakete").</summary>
+        private static bool WordMatch(string a, string b) =>
+            a == b || (Math.Min(a.Length, b.Length) >= 5 && Math.Abs(a.Length - b.Length) <= 4
+                       && (a.StartsWith(b, StringComparison.Ordinal) || b.StartsWith(a, StringComparison.Ordinal)));
+
+        /// <summary>Score a request needs to attach an entry: one word that few entries share, or several common ones.</summary>
+        private const double MinRecallScore = 1.5;
+
+        /// <summary>
+        /// The entries that match <paramref name="text"/> (the request, the names of @-mentioned objects), best first: words
+        /// of the request found in an entry's title or text, weighted by how rare they are in the memory (a table name
+        /// counts more than "package"). No model call – cheap enough for every request.
+        /// </summary>
+        /// <param name="minScore">Lower for an explicit search (read_memory): any word of the search counts.</param>
+        public static List<MemoryEntry> Recall(IList<MemoryEntry> entries, string text, int max = MaxRecalled, double minScore = MinRecallScore)
+        {
+            var query = Tokens(text);
+            if (query.Count == 0 || entries == null || entries.Count == 0) return new List<MemoryEntry>();
+            var words = entries.Select(e => Tokens(TitleOf(e) + " " + e.Text)).ToList();
+            int n = entries.Count;
+            var weight = new Dictionary<string, double>();
+            foreach (var q in query)
+            {
+                int df = words.Count(ws => ws.Any(w => WordMatch(q, w)));
+                weight[q] = df == 0 ? 0 : Math.Log((n + 1.0) / (df + 0.5));
+            }
+            return entries.Select((e, i) => (Entry: e, Score: query.Where(q => weight[q] > 0 && words[i].Any(w => WordMatch(q, w))).Sum(q => weight[q])))
+                .Where(x => x.Score > 0 && x.Score >= minScore)
+                .OrderByDescending(x => x.Score).ThenByDescending(x => x.Entry.Updated)
+                .Take(max).Select(x => x.Entry).ToList();
+        }
+
+        /// <summary>The block of attached entries for the context of a request (index mode); null when none match.</summary>
+        public static string RecallBlock(List<MemoryEntry> recalled) =>
+            recalled == null || recalled.Count == 0 ? null
+                : "<memory_entries>\nEntries of your memory that match this request (in full; the index in the system prompt lists all):\n" +
+                  RenderFull(recalled) + "</memory_entries>\n";
 
         // ------------------------------------------------------------------ checks of new entries
 

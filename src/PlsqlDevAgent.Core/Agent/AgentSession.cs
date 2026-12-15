@@ -36,6 +36,12 @@ namespace PlsqlDevAgent.Agent
         void SubtaskStep(string parentCallId, string text);
         void Error(string message);
         void Notice(string message);
+        /// <summary>
+        /// The status line of the running request: what the plug-in itself is doing (text, e.g. reading the @-mentioned objects
+        /// from the database), so a slow database or MCP server is not taken for a slow model. text null: only the detail of
+        /// the current activity (e.g. while the model reads large attachments).
+        /// </summary>
+        void Status(string text, string detail);
         void Busy(bool busy);
         /// <summary>Queued messages of the user were handed to the model in the running request (after a step).</summary>
         void QueuedDelivered(IReadOnlyList<QueuedMessage> items);
@@ -552,6 +558,13 @@ namespace PlsqlDevAgent.Agent
             return true;
         }
 
+        /// <summary>The status line: what the plug-in does before the model's turn (see <see cref="IAgentUi.Status"/>).</summary>
+        private void Status(string text, string detail = null)
+        {
+            try { _ui.Status(text, detail); }
+            catch (Exception ex) { Log.Warn("Status line: " + ex.Message); }
+        }
+
         /// <summary>The schema the user works in: the session's schema when the current request started.</summary>
         private string _userSchema;
 
@@ -665,7 +678,9 @@ namespace PlsqlDevAgent.Agent
         private async Task RunTurnsAsync(string userText, bool planMode, CancellationToken ct)
         {
             // external tools: the list only changes with the settings or the servers, so the prompt cache keeps working
-            var mcp = await Mcp.SnapshotAsync(ct).ConfigureAwait(false);
+            var mcp = await Mcp.SnapshotAsync(ct, names => Status(names == null
+                ? L.T("Reading the settings of the external tools (MCP)")
+                : L.T("Connecting to the external tools (MCP): {0}", names))).ConfigureAwait(false);
             foreach (var n in mcp.Notices) _ui.Notice(n);
             if (mcp.Signature != _mcp.Signature) _systemPrompt = null;
             _mcp = mcp;
@@ -674,6 +689,8 @@ namespace PlsqlDevAgent.Agent
             var memory = Config.MemoryEnabled ? MemoryStore.Signature : "off";
             if (memory != _memorySignature) _systemPrompt = null;
             _memorySignature = memory;
+            // a large memory is in the system prompt only as an index: read_memory is offered, matching entries are attached
+            _memoryIndex = MemoryStore.UsesIndex(Config);
             var guard = CurrentGuard();
             // skills: read from their folders once per request (load_skill is only offered when there are some)
             _hasSkills = SkillsLoader.Available(Config).Count > 0;
@@ -689,6 +706,8 @@ namespace PlsqlDevAgent.Agent
             string contextBlock;
             try
             {
+                // the first statement of a connection logs the agent's session on: can take a moment on a remote database
+                Status(L.T("Reading the editor and the database connection"));
                 var ideCtx = _ide.GetContext();
                 // the editor tools work on this window for the whole request, also when the user activates another one
                 _ctx.BindEditorWindow(ideCtx);
@@ -718,10 +737,14 @@ namespace PlsqlDevAgent.Agent
                 contextBlock = "";
             }
 
-            var (attachText, attachItems) = await Mentions.ResolveAsync(userText, _ctx).ConfigureAwait(false);
+            // @-mentioned objects are read from the database before the model gets the message (a dossier per request: on a
+            // slow database this takes a while, and it is not the model the user waits for)
+            var (attachText, attachItems) = await Mentions.ResolveAsync(userText, _ctx, Status).ConfigureAwait(false);
             // the text the user had selected in the editor when sending (the chip above the input box)
             attachText = Mentions.AttachSelection(attachText, attachItems, _requestSelection, Config.ToolOutputLimit);
+            contextBlock = AttachRecalledMemory(contextBlock, userText, attachItems);
             if (attachItems.Count > 0) _ui.Attachments(attachItems);
+            int attachedTokens = (int)(attachText.Length * _tokensPerChar);
             var userMessage = new JObject { ["role"] = "user", ["content"] = contextBlock + userText + attachText };
             _history.Add(userMessage);
             if (_checkpoint != null) _checkpointMessages[_checkpoint] = (string)userMessage["content"];
@@ -759,10 +782,19 @@ namespace PlsqlDevAgent.Agent
 
                 var messageId = "m" + Guid.NewGuid().ToString("N").Substring(0, 10);
                 // rebuilt after a connection change (other database version / NLS settings)
-                if (_systemPrompt == null) _systemPrompt = SystemPrompt.Build(Config, Config.HasWorkspace, Database(), _mcp.PromptSection);
+                if (_systemPrompt == null)
+                {
+                    bool loaded;
+                    lock (_databaseLock) loaded = _databaseLoaded;
+                    if (!loaded) Status(L.T("Reading the database version and settings"));
+                    _systemPrompt = SystemPrompt.Build(Config, Config.HasWorkspace, Database(), _mcp.PromptSection);
+                }
                 var messages = BuildMessages();
                 int sentChars = CharCount(messages);
                 _ui.AssistantStart(messageId);
+                // a large first message (attached objects) takes the model a while to read: say so in the status line
+                if (step == 0 && attachedTokens >= 2000)
+                    Status(null, L.T("it first reads the attachments (about {0} tokens)", attachedTokens.ToString("N0", L.Culture)));
                 AssistantTurn turn;
                 try
                 {
@@ -1116,10 +1148,44 @@ namespace PlsqlDevAgent.Agent
             .Where(t => !t.NeedsWorkspace || Config.HasWorkspace)
             .Where(t => t.Name != LoadSkillTool.ToolName || _hasSkills)
             .Where(t => t.Name != SaveMemoryTool.ToolName || Config.MemoryEnabled)
+            .Where(t => t.Name != ReadMemoryTool.ToolName || _memoryIndex)
             .ToList();
 
         /// <summary>The user has skills the agent may use (set at the start of each request).</summary>
         private bool _hasSkills;
+
+        /// <summary>The memory is large: the system prompt has only its index (set at the start of each request).</summary>
+        private bool _memoryIndex;
+
+        /// <summary>
+        /// A large memory: the entries that match the request (its words and the @-mentioned objects) go into the context
+        /// block in full – no extra model turn – and a chip shows them; the agent reads others with read_memory.
+        /// </summary>
+        private string AttachRecalledMemory(string contextBlock, string text, JArray attachItems)
+        {
+            if (!_memoryIndex) return contextBlock;
+            try
+            {
+                var names = string.Join(" ", attachItems.Select(i => (string)i["label"]));
+                // the workflow entries are in the system prompt in full already
+                var recalled = MemoryStore.Recall(MemoryStore.SplitForIndex(MemoryStore.All(Config)).Indexed, text + " " + names);
+                if (!(MemoryStore.RecallBlock(recalled) is string block)) return contextBlock;
+                Log.Info("Memory entries attached to the request: " + string.Join(", ", recalled.Select(e => e.Id)));
+                attachItems.Add(new JObject
+                {
+                    ["label"] = L.T("Memory"), ["ok"] = true,
+                    ["detail"] = recalled.Count == 1 ? L.T("1 entry") : L.T("{0} entries", recalled.Count),
+                    ["tip"] = string.Join("\n", recalled.Select(MemoryStore.TitleOf)),
+                });
+                int end = contextBlock.LastIndexOf("</ide_context>", StringComparison.Ordinal);
+                return end >= 0 ? contextBlock.Insert(end, block) : block + "\n" + contextBlock;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Memory entries could not be attached: " + ex.Message);
+                return contextBlock;
+            }
+        }
 
         /// <summary>State of the memory file the system prompt was built with (<see cref="MemoryStore.Signature"/>).</summary>
         private string _memorySignature;
@@ -1137,6 +1203,7 @@ namespace PlsqlDevAgent.Agent
                 .Where(t => !t.Mutating && t.Name != "run_subtask" && t.Name != "update_tasks" && t.Name != AskUserTool.ToolName && t.Name != LoadSkillTool.ToolName
                             && t.Name != SaveMemoryTool.ToolName) // helpers read the memory (their prompt), only the agent changes it
                 .Where(t => !t.NeedsWorkspace || Config.HasWorkspace)
+                .Where(t => t.Name != ReadMemoryTool.ToolName || _memoryIndex)
                 .ToList();
             var schemas = new JArray(tools.Select(t => ToolTimeouts.Schema(t, Config)));
             // shares the schema cache with the agent and the other helpers that run in parallel
@@ -1149,6 +1216,8 @@ namespace PlsqlDevAgent.Agent
                 context = SystemPrompt.ContextBlock(c, c.Connected ? _ctx.CurrentSchema : null, null, null, windowExcluded: IsWindowExcluded(c));
             }
             catch { }
+            // a large memory: the helper gets the entries that match its task (its prompt has only the index)
+            context = AttachRecalledMemory(context, task, new JArray());
             var messages = new JArray
             {
                 new JObject { ["role"] = "system", ["content"] = SystemPrompt.BuildSubtask(Config, Database(), _mcp.PromptSection) },
@@ -1536,6 +1605,7 @@ namespace PlsqlDevAgent.Agent
         {
             int before = EstimateTokens();
             _ui.Notice(L.T("Compacting the conversation…"));
+            Status(L.T("The model summarizes the earlier conversation"));
             var transcript = RenderTranscript(_history.Take(keepFrom).Cast<JObject>().ToList());
             var messages = new JArray
             {

@@ -194,21 +194,28 @@ namespace PlsqlDevAgent.Agent.Mcp
         /// that connect for the first time (at most <see cref="FirstConnectWait"/>); servers that failed are tried again
         /// in the background.
         /// </summary>
-        public async Task<McpSnapshot> SnapshotAsync(CancellationToken ct)
+        /// <param name="waiting">Called before it waits (for the status line): the names of the servers it waits for, or null
+        /// while the settings (the team file) are read.</param>
+        public async Task<McpSnapshot> SnapshotAsync(CancellationToken ct, Action<string> waiting = null)
         {
-            var servers = await WaitReadyAsync(ct).ConfigureAwait(false);
+            var servers = await WaitReadyAsync(ct, waiting).ConfigureAwait(false);
             return Build(servers, withNotices: true);
         }
 
         /// <summary>Waits for the settings and for servers that connect for the first time; retries failed servers in the background.</summary>
-        private async Task<List<Server>> WaitReadyAsync(CancellationToken ct)
+        private async Task<List<Server>> WaitReadyAsync(CancellationToken ct, Action<string> waiting = null)
         {
             Task configuring;
             lock (_configLock) configuring = _configuring;
-            if (!configuring.IsCompleted) await Task.WhenAny(configuring, Task.Delay(FirstConnectWait, ct)).ConfigureAwait(false);
+            if (!configuring.IsCompleted)
+            {
+                waiting?.Invoke(null);
+                await Task.WhenAny(configuring, Task.Delay(FirstConnectWait, ct)).ConfigureAwait(false);
+            }
             ct.ThrowIfCancellationRequested();
 
             List<Task> waitFor = new List<Task>();
+            var waitNames = new List<string>();
             List<Server> servers;
             lock (_lock) servers = _servers.Values.ToList();
             foreach (var s in servers)
@@ -219,10 +226,15 @@ namespace PlsqlDevAgent.Agent.Mcp
                     s.ListsChanged = false;
                     StartConnect(s);
                 }
-                if (s.Attempts <= 1 && s.Connecting != null && !s.Connecting.IsCompleted) waitFor.Add(s.Connecting);
+                if (s.Attempts <= 1 && s.Connecting != null && !s.Connecting.IsCompleted)
+                {
+                    waitFor.Add(s.Connecting);
+                    waitNames.Add(s.Config.Name);
+                }
             }
             if (waitFor.Count > 0)
             {
+                waiting?.Invoke(string.Join(", ", waitNames));
                 var all = Task.WhenAll(waitFor);
                 await Task.WhenAny(all, Task.Delay(FirstConnectWait, ct)).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();

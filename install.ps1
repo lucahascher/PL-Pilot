@@ -63,7 +63,7 @@ if ($de) {
     Write-Host "  3. PL/SQL Developer neu starten. Unter Konfigurieren > Plug-Ins erscheint 'PL/Pilot'."
     Write-Host "  4. Register Plug-Ins > PL-Pilot > Einstellungen: URL des LLM-Servers eintragen."
     Write-Host ""
-    Write-Host "Ausführliche Anleitung: ANLEITUNG.md"
+    Write-Host "Ausführliche Beschreibung (Englisch): README.md"
 } else {
     Write-Host "Next steps:"
     Write-Host "  1. Start PL/SQL Developer."
