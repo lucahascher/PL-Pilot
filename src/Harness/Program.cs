@@ -199,7 +199,7 @@ namespace PlsqlDevAgent.Harness
                     if (!string.IsNullOrEmpty(only))
                         await (Task)GetType().GetMethod(only, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(this, null);
                     else if (PlsqlDevAgent.Util.L.German) await GermanChecks();
-                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); await Release0100Checks(); await Release0110Checks(); }
+                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); await Release0100Checks(); await Release0110Checks(); await Release0120Checks(); }
                 }
 
                 var transcript = await chat.ExecuteScriptAsync("document.getElementById('messages').innerText");
@@ -1867,6 +1867,57 @@ namespace PlsqlDevAgent.Harness
             MemoryStore.DeleteAll();
         }
 
+        /// <summary>
+        /// 0.12.0: the logo in the chat window (empty chat, avatar, About, title bar, toolbar button), the diff colours across
+        /// the whole scrolled width, long labels of the step buttons, an answer cut off while the model was still thinking.
+        /// </summary>
+        private async Task Release0120Checks()
+        {
+            // 1. the logo: the wide one in the empty chat and in About, the square one as the agent's avatar; brand blue, lighter in dark mode
+            await NewChat();
+            var empty = await Js("(() => { const s = document.querySelector('#messages .empty .brand svg'); return s ? s.getAttribute('viewBox') : 'none'; })()");
+            await SendAndWait("Answer briefly: LOGO");
+            var avatar = await Js("(() => { const a = [...document.querySelectorAll('.avatar.agent')].pop(); return a ? a.className + '|' + !!a.querySelector('.brand svg') : 'none'; })()");
+            await Js("openAbout()");
+            var colors = await Js("(() => { const b = document.querySelector('#about .brand'); if (!b || !b.querySelector('svg')) return 'none'; const light = getComputedStyle(b).color; " +
+                                  "document.body.classList.add('dark'); const dark = getComputedStyle(b).color; document.body.classList.remove('dark'); return light + '|' + dark; })()");
+            await Js("closeAbout()");
+            Check($"the logo is in the empty chat ({empty}), the agent's avatar ({avatar}) and About ({colors})",
+                empty == "0 0 1742 361" && avatar.Contains("has-logo") && avatar.EndsWith("|true") && colors == "rgb(51, 53, 183)|rgb(148, 150, 247)");
+            Check("title bar: the logo as window icon, a light one for the dark title bar",
+                ChatForm.WindowIcon(false) != null && ChatForm.WindowIcon(true) != null && !ReferenceEquals(ChatForm.WindowIcon(false), ChatForm.WindowIcon(true))
+                && ReferenceEquals(_chat.Icon, ChatForm.WindowIcon(false)));
+            var toolbarSvg = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\..\Shim\plpilot-toolbar.svg");
+            var toolbar = File.Exists(toolbarSvg) ? File.ReadAllText(toolbarSvg) : "";
+            Check("the toolbar icon for PL/SQL Developer: 21 x 21, the IDE's icon colour, no clip path",
+                toolbar.Contains("width=\"21px\" height=\"21px\"") && toolbar.Contains("#434A54") && !toolbar.Contains("clipPath") && !toolbar.Contains("rgb(51,53,183)"));
+
+            // 2. a diff that scrolls sideways: the red and green backgrounds reach the end of the long lines
+            var diff = await Js("(() => { const d = document.createElement('div'); d.style.width = '300px'; " +
+                                "d.innerHTML = renderDiff('@@ -1 +1 @@\\n-' + 'a'.repeat(300) + '\\n+' + 'b'.repeat(300) + '\\n context'); document.body.appendChild(d); " +
+                                "const p = d.querySelector('pre'), r = p.scrollWidth + '|' + p.querySelector('.add').offsetWidth + '|' + p.querySelector('.del').offsetWidth + '|' + p.clientWidth; d.remove(); return r; })()");
+            var w = diff.Split('|').Select(int.Parse).ToArray();
+            Check($"diff lines are coloured across the whole scrolled width (scroll width {w[0]}, added line {w[1]}, removed line {w[2]}, visible {w[3]})",
+                w[0] > w[3] * 2 && w[1] >= w[0] - 24 && w[2] >= w[0] - 24);
+
+            // 3. a long label (file path) is shortened; the buttons keep their size, the tooltip has the full label
+            await Js("onHost({ type: 'tool_start', callId: 'lb0120', name: 'write_file', summary: 'x', args: '{}' }); " +
+                     "onHost({ type: 'tool_end', callId: 'lb0120', ok: true, result: 'ok', meta: { rewind: true, undo: [{ id: 'u0120', label: 'SCOTT/packages/' + 'very_long_folder_name/'.repeat(6) + 'pkg.pkb' }] } })");
+            var buttons = await Js("(() => { const b = document.querySelector('[data-undo=\"u0120\"]'), u = document.querySelector('[data-rewind-call=\"lb0120\"]'); " +
+                                   "return b.offsetWidth + '|' + u.offsetWidth + '|' + getComputedStyle(b.querySelector('span')).textOverflow + '|' + b.title.includes('very_long_folder_name/very_long'); })()");
+            var bp = buttons.Split('|');
+            Check($"step buttons: a long label is shortened ({buttons})", int.Parse(bp[0]) <= 340 && int.Parse(bp[1]) < 200 && bp[2] == "ellipsis" && bp[3] == "true");
+
+            // 4. cut off while thinking: no "continue where you stopped" (the thinking is lost) – think less and act; the notice names the setting
+            await NewChat();
+            await SendAndWait("CUTTHINK Which index is best?");
+            var notices = await Js("Array.from(document.querySelectorAll('.notice')).map(n => n.innerText).join(' | ')");
+            Check("cut off while thinking: the model is asked to think less and act, the notice names the setting: " + notices,
+                notices.Contains("still thinking when it reached the answer length limit (Settings, Max Tokens: 8,192)")
+                && MockLlmServer.LastMessagesJson.Contains("Your thinking reached the output limit") && !MockLlmServer.LastMessagesJson.Contains("Continue exactly where you stopped")
+                && (await Js("document.getElementById('messages').innerText")).Contains("THINK-DONE"));
+        }
+
         /// <summary>Tool names offered in the most recent main-agent request (any request, not only scripted flows).</summary>
         private static System.Collections.Generic.List<string> OfferedNames() =>
             (string.IsNullOrEmpty(MockLlmServer.LastRequestToolsJson) ? new Newtonsoft.Json.Linq.JArray() : Newtonsoft.Json.Linq.JArray.Parse(MockLlmServer.LastRequestToolsJson))
@@ -2546,7 +2597,7 @@ namespace PlsqlDevAgent.Harness
             await ScreenshotAsync(_chat, Path.Combine(_autoTestDir, "about.png"));
             await Js("document.getElementById('btnCloseAbout').click(); document.getElementById('btnCancelSettings').click(); document.getElementById('btnNew').click();");
             await Task.Delay(500);
-            await Js("document.querySelector('.empty .logo').click()");
+            await Js("document.querySelector('.empty .brand, .empty .logo').click()"); // the PL/Pilot logo (0.12.0), before: the compass
             await Task.Delay(300);
             Check("about card via the welcome logo", await Js("document.getElementById('about').className") == "overlay open");
             await Js("document.getElementById('btnCloseAbout').click()");

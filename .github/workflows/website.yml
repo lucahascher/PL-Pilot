@@ -15,6 +15,10 @@ on:
     paths:
       - 'website/**'
       - '.github/workflows/website.yml'
+  # the download section shows the newest release and the SHA-256 of its zip (read at build time): build again for
+  # every published release, so the checksum on the page always belongs to the zip behind the download button
+  release:
+    types: [published]
   workflow_dispatch:
 
 # Never run two rollouts at the same time; a newer one waits for the running one
@@ -39,10 +43,14 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
+      with:
+        # a release event checks out the release tag: the site of the main branch is the current one
+        ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || '' }}
 
     - name: Compute image tag
       id: tag
-      run: echo "tag=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+      # the run number makes the tag unique: a rebuild for a new release (same commit) gets rolled out too
+      run: echo "tag=$(git rev-parse --short=12 HEAD)-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
     - name: Log in to ghcr.io
       uses: docker/login-action@v3
@@ -58,7 +66,10 @@ jobs:
       uses: docker/build-push-action@v6
       with:
         context: website
-        build-args: VITE_SITE_URL=${{ vars.SITE_URL }}
+        # BUILD_ID: the site build reads the newest release, so its layer must not come from the cache
+        build-args: |
+          VITE_SITE_URL=${{ vars.SITE_URL }}
+          BUILD_ID=${{ github.run_id }}-${{ github.run_attempt }}
         push: true
         tags: |
           ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}

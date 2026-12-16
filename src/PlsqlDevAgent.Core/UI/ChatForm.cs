@@ -70,10 +70,10 @@ namespace PlsqlDevAgent.UI
             ShowInTaskbar = false;
             MinimumSize = new Size(360, 300);
             KeyPreview = false;
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-
             _fallback = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Padding = new Padding(20), Visible = false };
             _lastDark = IsDark();
+            // the PL/Pilot logo (before: PL/SQL Developer's icon)
+            try { Icon = WindowIcon(_lastDark) ?? Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             _web = new GuardedWebView { Dock = DockStyle.Fill, DefaultBackgroundColor = BackgroundFor(_lastDark) };
             Controls.Add(_web);
             Controls.Add(_fallback);
@@ -234,6 +234,8 @@ namespace PlsqlDevAgent.UI
 
         private void ApplyTitleBarTheme(bool dark)
         {
+            // the logo in the title bar: light blue on a dark title bar
+            try { if (WindowIcon(dark) is Icon icon && !ReferenceEquals(Icon, icon)) Icon = icon; } catch { }
             if (!IsHandleCreated) return;
             try
             {
@@ -288,16 +290,46 @@ namespace PlsqlDevAgent.UI
             _fallback.Visible = true;
         }
 
-        /// <summary>The page with a fresh Content-Security-Policy nonce: only its own script tag may run.</summary>
+        /// <summary>
+        /// The page with a fresh Content-Security-Policy nonce (only its own script tag may run) and the logos put in
+        /// (UI/Web/logo-*.svg, made by tools/New-LogoAssets.ps1).
+        /// </summary>
         private static string LoadHtml()
         {
-            string html;
-            using (var s = typeof(ChatForm).Assembly.GetManifestResourceStream("web/index.html"))
-            using (var r = new StreamReader(s))
-                html = r.ReadToEnd();
+            var html = ReadResource("web/index.html")
+                .Replace("<!--LOGO_FULL-->", ReadResource("web/logo-full.svg") ?? "")
+                .Replace("<!--LOGO_SMALL-->", ReadResource("web/logo-small.svg") ?? "");
             var nonce = new byte[18];
             using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create()) rng.GetBytes(nonce);
             return html.Replace("__CSP_NONCE__", Convert.ToBase64String(nonce));
+        }
+
+        private static string ReadResource(string name)
+        {
+            using (var s = typeof(ChatForm).Assembly.GetManifestResourceStream(name))
+            {
+                if (s == null) return null;
+                using (var r = new StreamReader(s)) return r.ReadToEnd();
+            }
+        }
+
+        private static readonly Dictionary<bool, Icon> WindowIcons = new Dictionary<bool, Icon>();
+
+        /// <summary>The PL/Pilot logo for the title bar and the taskbar: brand blue, light blue on a dark title bar.</summary>
+        public static Icon WindowIcon(bool dark)
+        {
+            lock (WindowIcons)
+            {
+                if (WindowIcons.TryGetValue(dark, out var icon)) return icon;
+                try
+                {
+                    using (var s = typeof(ChatForm).Assembly.GetManifestResourceStream(dark ? "icons/plpilot-dark.ico" : "icons/plpilot.ico"))
+                        icon = s != null ? new Icon(s) : null;
+                }
+                catch (Exception ex) { Log.Warn("Window icon: " + ex.Message); icon = null; }
+                WindowIcons[dark] = icon;
+                return icon;
+            }
         }
 
         /// <summary>Address of our page; messages from anything else (it cannot navigate, but to be sure) are ignored.</summary>

@@ -12,7 +12,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
-    <Version>0.11.0</Version>
+    <Version>0.12.0</Version>
     <Product>PL/Pilot</Product>
     <Authors>Luca Hascher</Authors>
     <Company>Luca Hascher</Company>
@@ -35,6 +35,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="UI\Web\**\*" LogicalName="web/%(Filename)%(Extension)" />
+    <!-- the logo as window icon (made by tools\New-LogoAssets.ps1 from docs\images\logo) -->
+    <EmbeddedResource Include="UI\Icons\*.ico" LogicalName="icons/%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

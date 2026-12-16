@@ -3,6 +3,7 @@
 	import GitHubMark from '#lib/components/GitHubMark.svelte';
 	import Header from '#lib/components/Header.svelte';
 	import Icon, { type IconName } from '#lib/components/Icon.svelte';
+	import Logo from '#lib/components/Logo.svelte';
 	import Rich from '#lib/components/Rich.svelte';
 	import Screenshot from '#lib/components/Screenshot.svelte';
 	import SectionHeading from '#lib/components/SectionHeading.svelte';
@@ -13,7 +14,11 @@
 	import approval from '#lib/assets/screenshots/approval.png';
 	import uncommitted from '#lib/assets/screenshots/uncommitted.png';
 
-	const title = 'PL/Pilot — AI coding agent for PL/SQL Developer';
+	// the newest release and the SHA-256 of its zip, read when the site was built (see +page.server.ts)
+	let { data } = $props();
+	const release = $derived(data.release);
+
+	const title ='PL/Pilot — AI coding agent for PL/SQL Developer';
 	const description =
 		'An AI coding agent plug-in that works inside PL/SQL Developer: it reads and edits your editor windows, explores the data dictionary, runs queries, compiles PL/SQL and fixes compile errors — and asks before every change. Works with any OpenAI-compatible model.';
 
@@ -170,12 +175,19 @@
 		'HTTPS with the Windows certificate store, optional certificate pinning and the system proxy.'
 	];
 
-	const steps = [
-		{
-			title: 'Download and check',
-			text: 'Get `PLPilot.zip` and its checksum `PLPilot.zip.sha256` from the latest release. The check prints `True` when the zip is exactly the published one. Then extract it.',
-			code: '(Get-FileHash .\\PLPilot.zip).Hash -eq (Get-Content .\\PLPilot.zip.sha256).Split()[0]'
-		},
+	// the check of the download: with the checksum known at build time it is part of the command (one line to copy)
+	const steps = $derived([
+		release
+			? {
+					title: 'Download and check',
+					text: `Get \`PLPilot.zip\` (version ${release.version}) and run the check in its folder: it prints \`True\` when the zip has exactly the published checksum. Then extract it.`,
+					code: `(Get-FileHash .\\PLPilot.zip).Hash -eq '${release.sha256}'`
+				}
+			: {
+					title: 'Download and check',
+					text: 'Get `PLPilot.zip` and its checksum `PLPilot.zip.sha256` from the latest release. The check prints `True` when the zip is exactly the published one. Then extract it.',
+					code: '(Get-FileHash .\\PLPilot.zip).Hash -eq (Get-Content .\\PLPilot.zip.sha256).Split()[0]'
+				},
 		{
 			title: 'Install for your user',
 			text: 'Copies the plug-in to `%LOCALAPPDATA%\\PlsqlDevAgent\\PlugIns` — no administrator rights.',
@@ -189,7 +201,7 @@
 			title: 'Connect a model',
 			text: 'PL-Pilot → Settings: enter the base URL, click Test, pick a model and save. Then open the chat.'
 		}
-	];
+	]);
 
 	const requirements = [
 		'Windows 10/11 x64 with .NET Framework 4.8 and the WebView2 runtime — both part of current Windows',
@@ -232,6 +244,7 @@
 			class="mx-auto grid grid-cols-1 max-w-6xl items-start gap-14 px-4 pt-16 pb-20 sm:px-6 sm:pt-24 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-16"
 		>
 			<div class="lg:pt-6">
+				<Logo variant="full" class="mb-8 h-14 sm:h-16" decorative={false} />
 				<p
 					class="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-sm text-brand-800 dark:border-brand-800 dark:bg-brand-950 dark:text-brand-200"
 				>
@@ -270,6 +283,19 @@
 				<p class="mt-4 text-sm text-neutral-500">
 					Free and open source (MIT) · Windows 10/11 x64 · PL/SQL Developer 64 bit
 				</p>
+				{#if release}
+					<!-- the checksum of the download, so everyone can see what the right zip is -->
+					<p class="mt-2 max-w-xl text-xs leading-relaxed text-neutral-500">
+						<span class="font-medium text-neutral-700 dark:text-neutral-300"
+							>Version {release.version}</span
+						>
+						· SHA-256 of PLPilot.zip:
+						<code
+							class="font-mono break-all text-neutral-700 select-all dark:text-neutral-300"
+							>{release.sha256}</code
+						>
+					</p>
+				{/if}
 
 				<ol
 					class="mt-12 hidden max-w-xl rounded-xl border border-neutral-200 bg-white/70 p-2 backdrop-blur-sm sm:block dark:border-neutral-800 dark:bg-neutral-900/60"
@@ -530,22 +556,41 @@
 								<p class="mt-2 text-[15px] leading-relaxed text-neutral-600 dark:text-neutral-400">
 									<Rich text={step.text} />
 								</p>
+								{#if i === 0 && release}
+									<div
+										class="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 dark:border-brand-800 dark:bg-brand-950"
+									>
+										<div class="text-sm font-medium text-neutral-950 dark:text-white">
+											SHA-256 of PLPilot.zip {release.version}
+										</div>
+										<code
+											class="mt-1 block font-mono text-[13px] break-all text-brand-800 select-all dark:text-brand-200"
+											>{release.sha256}</code
+										>
+										<p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+											The check above prints <code>True</code> when your download has exactly this checksum.
+										</p>
+									</div>
+								{/if}
 								{#if i === 0}
 									<div class="mt-3 flex flex-wrap gap-x-6 gap-y-2">
 										<a
-											href={DOWNLOAD_URL}
+											href={release?.zipUrl ?? DOWNLOAD_URL}
 											class="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"
 										>
-											Download the latest release
+											{release ? `Download PLPilot.zip ${release.version}` : 'Download the latest release'}
 											<Icon name="chev" class="size-3.5" />
 										</a>
-										<a
-											href={CHECKSUM_URL}
-											class="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"
-										>
-											SHA-256 checksum
-											<Icon name="chev" class="size-3.5" />
-										</a>
+										<!-- the checksum file: older releases have none (then the checksum above is GitHub's) -->
+										{#if !release || release.checksumUrl}
+											<a
+												href={release?.checksumUrl ?? CHECKSUM_URL}
+												class="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"
+											>
+												SHA-256 checksum file
+												<Icon name="chev" class="size-3.5" />
+											</a>
+										{/if}
 									</div>
 								{/if}
 							</div>

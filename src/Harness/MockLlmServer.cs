@@ -152,6 +152,14 @@ namespace PlsqlDevAgent.Harness
                 return done ? Final("Done.") : ToolCall("es_" + messages.Count, "execute_sql", new JObject { ["sql"] = exec.Groups[1].Value });
             }
 
+            // CUTTHINK: the output limit is reached while the model still thinks (no answer, no call); after the note to think
+            // less it answers
+            if (role == "user" && ((string)last["content"] ?? "").StartsWith("[auto-continue] Your thinking reached the output limit"))
+                return Final("Decided without thinking it all through again: THINK-DONE.");
+            if (request.Contains("CUTTHINK"))
+                return Text("Let me consider every possible index for this query, one by one, very thoroughly. ", "reasoning_content")
+                    .Concat(new[] { Delta(new JObject(), "length") });
+
             // the output limit cuts off a large tool call: as a broken tool call (CUTOFFCALL) or, like DeepSeek's server when it
             // cannot parse the cut-off call, as template text in the answer (CUTOFFTEXT); the second answer is normal
             if (role == "user" && request.StartsWith("[Note from PL/Pilot: your output reached the max_tokens limit"))

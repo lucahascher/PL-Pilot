@@ -1,5 +1,40 @@
 # PL/Pilot – Release Notes
 
+## 0.12.0 – 2026-12-16
+
+### New
+
+- **The PL/Pilot logo.** The wide logo is in the empty chat, in *About* and at the top of the README and the website;
+  the square one is the agent's avatar in the chat, the icon of the chat window's title bar, the favicon of the website
+  and the image of the *Chat* button in PL/SQL Developer's toolbar and ribbon. In dark mode (chat window, title bar,
+  website, README on GitHub) a lighter blue is used; the toolbar button takes PL/SQL Developer's icon colour, so the
+  IDE's themes recolour it like its own icons. All files are made from the two originals in `docs/images/logo` by
+  `tools\New-LogoAssets.ps1`.
+- **The checksum on the download page.** The website shows the version of the newest release and the SHA-256 of its
+  `PLPilot.zip` under the download button and in the install steps, where the check command now contains the checksum
+  (one line to copy). The site reads them when it is built – GitHub's own checksum of the uploaded zip, else the
+  release's `PLPilot.zip.sha256` – and is built again whenever a release is published.
+
+### Fixed
+
+- **Diffs that scroll sideways keep their colours.** In an approval card with long lines (e.g. a change of a package
+  in a narrow chat window) the red and green backgrounds ended at the edge of the visible part; they now reach the end
+  of every line.
+- **Buttons under a step stay compact.** A long label – a file path in *Revert …*, an object name in *Restore previous
+  …* – made its button as wide as the whole line and pushed *Undo from here* onto a line of its own. Labels are now
+  shortened (the tooltip shows them in full) and the buttons stay at most 340 pixels wide.
+- **Answers cut off while the model was still thinking.** The *Max Tokens* limit also counts the model's thinking.
+  When it was reached during long thinking, the agent asked the model to "continue where it stopped" – but the cut-off
+  thinking is not sent back, so the model often thought the same again and was cut off again. Now it is told that its
+  thinking was lost and asked to decide and act. The notices name the setting and its value, and the settings explain
+  the limit (raise it if your server allows, or 0 to let the server decide).
+
+### Build
+
+- The loader (`PlsqlDevAgent.dll`) changed for the first time since the first release: it shows the logo on the
+  *Chat* button (`PlsqlDevAgent\plpilot-toolbar.svg`). `build.ps1 -ShimFrom` with an older loader still works; the
+  button then keeps the compass.
+
 ## 0.11.0 – 2026-12-15
 
 ### Changed

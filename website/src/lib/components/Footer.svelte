@@ -28,7 +28,7 @@
 		<div class="grid gap-10 sm:grid-cols-[1fr_auto_auto] sm:gap-16">
 			<div class="max-w-sm">
 				<div class="flex items-center gap-2.5 font-semibold text-neutral-950 dark:text-white">
-					<Logo size="size-7" />
+					<Logo variant="full" class="h-6" />
 					<span class="tracking-tight">PL/Pilot</span>
 				</div>
 				<p class="mt-3 text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">

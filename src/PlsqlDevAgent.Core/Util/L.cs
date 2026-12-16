@@ -131,8 +131,12 @@ namespace PlsqlDevAgent.Util
             ["{0} open task(s), continuing automatically ({1}/{2})."] = "{0} offene Aufgabe(n), wird automatisch fortgesetzt ({1}/{2}).",
             ["The model announced a step but did not run it, continuing automatically ({0}/{1})."] =
                 "Das Modell hat einen Schritt angekündigt, aber nicht ausgeführt – wird automatisch fortgesetzt ({0}/{1}).",
-            ["The answer was cut off, continuing automatically ({0}/{1})."] = "Die Antwort wurde abgeschnitten, wird automatisch fortgesetzt ({0}/{1}).",
-            ["The answer was cut off because it reached the max tokens limit (Settings, Max tokens)."] = "Die Antwort wurde abgeschnitten, weil das Token-Limit erreicht wurde (Einstellungen, Max. Tokens).",
+            ["The answer was cut off at the answer length limit (Settings, Max Tokens: {0}), continuing automatically ({1}/{2})."] =
+                "Die Antwort wurde an der Längengrenze abgeschnitten (Einstellungen, Max. Tokens: {0}), wird automatisch fortgesetzt ({1}/{2}).",
+            ["The model was still thinking when it reached the answer length limit (Settings, Max Tokens: {0}); continuing automatically and asking it to think less ({1}/{2})."] =
+                "Das Modell hat noch nachgedacht, als es die Längengrenze der Antwort erreicht hat (Einstellungen, Max. Tokens: {0}); es geht automatisch weiter und soll kürzer nachdenken ({1}/{2}).",
+            ["The answer was cut off at the answer length limit (Settings, Max Tokens: {0}). The model's thinking counts too: raise the limit if your server allows it, or set 0 to let the server decide."] =
+                "Die Antwort wurde an der Längengrenze abgeschnitten (Einstellungen, Max. Tokens: {0}). Das Nachdenken des Modells zählt mit: Erhöhen Sie die Grenze, wenn Ihr Server das erlaubt, oder setzen Sie 0, dann entscheidet der Server.",
             ["The model returned an empty answer."] = "Das Modell hat eine leere Antwort geliefert.",
             ["Switched the session back from schema {0} to {1}, the schema you work in."] = "Die Sitzung wurde von Schema {0} zurück auf {1} umgestellt, das Schema, in dem Sie arbeiten.",
             ["Run a slow query? Oracle estimates {0}"] = "Langsame Abfrage ausführen? Oracle schätzt {0}",

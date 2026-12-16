@@ -15,9 +15,13 @@
 	class="sticky top-0 z-40 border-b border-neutral-200/80 bg-white/80 backdrop-blur-md dark:border-neutral-800/80 dark:bg-neutral-950/80"
 >
 	<div class="mx-auto flex h-16 max-w-6xl items-center gap-6 px-4 sm:px-6">
-		<a href="/" class="flex items-center gap-2.5 font-semibold text-neutral-950 dark:text-white">
-			<Logo size="size-7" />
-			<span class="text-[17px] tracking-tight">PL/Pilot</span>
+		<a
+			href="/"
+			aria-label="PL/Pilot – home"
+			class="flex items-center gap-2.5 font-semibold text-neutral-950 dark:text-white"
+		>
+			<Logo variant="full" class="h-6" />
+			<span class="hidden text-[17px] tracking-tight sm:inline">PL/Pilot</span>
 		</a>
 
 		<nav aria-label="Sections" class="hidden md:block">

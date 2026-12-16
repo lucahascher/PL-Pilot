@@ -300,6 +300,18 @@ EXPORT char* __cdecl About()
                      "Funktioniert mit jedem OpenAI-kompatiblen Chat-Completions-Endpunkt.\r\n\r\nErstellt von Luca Hascher");
 }
 
+// The PL/Pilot logo for the Chat button: PlsqlDevAgent\plpilot-toolbar.svg next to this DLL (in the IDE's icon colour,
+// so its themes recolour it like their own icons), as an ANSI path. False if it is missing or the path is not ANSI.
+static bool LogoIconPath(char* out, int size)
+{
+    wchar_t wide[MAX_PATH * 2];
+    swprintf_s(wide, L"%s\\PlsqlDevAgent\\plpilot-toolbar.svg", g_dir);
+    if (GetFileAttributesW(wide) == INVALID_FILE_ATTRIBUTES) return false;
+    BOOL lossy = FALSE;
+    int n = WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, wide, -1, out, size, nullptr, &lossy);
+    return n > 0 && !lossy;
+}
+
 // ---- Event functions ----------------------------------------------------------------------
 EXPORT void __cdecl OnCreate() {}
 
@@ -327,8 +339,12 @@ EXPORT void __cdecl OnActivate()
         bool svg = IdeVersion() >= 1500;
         char path[MAX_PATH * 2];
         const char* root = rootDir();
-        sprintf_s(path, "%s\\Icons\\%s", root, svg ? "compass.svg" : "Bulb.png");
-        button(g_pluginId, MI_CHAT, "PL/Pilot Chat", path, nullptr);
+        if (svg && LogoIconPath(path, (int)sizeof(path))) button(g_pluginId, MI_CHAT, "PL/Pilot Chat", path, nullptr);
+        else
+        {
+            sprintf_s(path, "%s\\Icons\\%s", root, svg ? "compass.svg" : "Bulb.png");
+            button(g_pluginId, MI_CHAT, "PL/Pilot Chat", path, nullptr);
+        }
         sprintf_s(path, "%s\\Icons\\%s", root, svg ? "magic-wand.svg" : "Magic.png");
         button(g_pluginId, MI_ASK_SELECTION, TX("Ask about Selection", "Zur Auswahl fragen"), path, nullptr);
         button(g_pluginId, MI_POPUP_EDITOR, TX("Ask PL/Pilot", "PL/Pilot fragen"), path, nullptr);

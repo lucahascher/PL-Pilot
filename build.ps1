@@ -5,7 +5,8 @@
 
   Requirements (build machine only): .NET SDK 6+ and Visual Studio / Build Tools with the C++ workload.
   With -ShimFrom the C++ step is skipped and only the .NET SDK is needed: the small native loader
-  (PlsqlDevAgent.dll) is taken from an earlier build or release - its C++ source rarely changes.
+  (PlsqlDevAgent.dll) is taken from an earlier build or release - its C++ source rarely changes (a loader
+  older than 0.12.0 shows the compass instead of the logo on the Chat button; everything else is the same).
   The work PC only needs Windows 10/11 (.NET Framework 4.8 and WebView2 are part of Windows).
 
 .EXAMPLE
@@ -63,6 +64,8 @@ foreach ($f in "PlsqlDevAgent.Core.dll", "PlsqlDevAgent.Core.pdb", "Newtonsoft.J
     Copy-Item (Join-Path $bin $f) $managedOut
 }
 Copy-Item (Join-Path $bin "runtimes\win-x64\native\WebView2Loader.dll") $managedOut
+# the logo for the Chat button in PL/SQL Developer's toolbar / ribbon (the loader uses it when it is there)
+Copy-Item (Join-Path $root "src\Shim\plpilot-toolbar.svg") $managedOut
 
 # Company rules shipped with the plug-in: every *.md file in this folder is added to the system prompt.
 $rulesDir = Join-Path $managedOut "rules"

@@ -873,11 +873,18 @@ namespace PlsqlDevAgent.Agent
                     bool askedUser = !cutOff && open.Count > 0 && EndsWithQuestion(turn.Content);
                     // "Soll ich diese Löschung durchführen?" – asking permission for the change (and often hiding a choice in it)
                     bool asksPermission = !cutOff && open.Count == 0 && !guard.ReadOnly && AsksPermission(turn.Content);
+                    // the limit was reached while the model was still thinking: its thinking is not sent back, so "continue where
+                    // you stopped" only made it think the same again (seen with gemma4:12b: two cut-offs of ~25,000 characters)
+                    bool cutWhileThinking = cutOff && string.IsNullOrWhiteSpace(turn.Content) && turn.Reasoning.Length > 0;
                     if (Config.AutoContinue && !planMode && !userWaiting && continues < Config.MaxAutoContinues && progressSinceNudge && (open.Count > 0 || cutOff || announced || asksPermission))
                     {
                         continues++;
                         progressSinceNudge = false;
-                        var nudge = cutOff
+                        var nudge = cutWhileThinking
+                            ? $"{AutoContinuePrefix} Your thinking reached the output limit (max_tokens, {Config.MaxTokens} tokens) before you " +
+                              "answered or called a tool, and it is lost. Do not think it all through again: decide on the next step from " +
+                              "what you know, keep your reasoning short, and act now (a tool call or the answer)."
+                            : cutOff
                             ? $"{AutoContinuePrefix} Your answer was cut off by the length limit. Continue exactly where you stopped."
                             : announced
                             ? $"{AutoContinuePrefix} You announced your next step but did not call a tool, so nothing happened. " +
@@ -896,8 +903,10 @@ namespace PlsqlDevAgent.Agent
                               "Continue working on them now and update the task list as you go. If you need a decision from the user, ask " +
                               "it with ask_user; if you are blocked, say exactly what you need, and if a task is no longer needed, mark it completed.";
                         _history.Add(new JObject { ["role"] = "user", ["content"] = nudge });
-                        _ui.Notice(cutOff
-                            ? L.T("The answer was cut off, continuing automatically ({0}/{1}).", continues, Config.MaxAutoContinues)
+                        _ui.Notice(cutWhileThinking
+                            ? L.T("The model was still thinking when it reached the answer length limit (Settings, Max Tokens: {0}); continuing automatically and asking it to think less ({1}/{2}).", Config.MaxTokens.ToString("N0", L.Culture), continues, Config.MaxAutoContinues)
+                            : cutOff
+                            ? L.T("The answer was cut off at the answer length limit (Settings, Max Tokens: {0}), continuing automatically ({1}/{2}).", Config.MaxTokens.ToString("N0", L.Culture), continues, Config.MaxAutoContinues)
                             : announced
                             ? L.T("The model announced a step but did not run it, continuing automatically ({0}/{1}).", continues, Config.MaxAutoContinues)
                             : asksPermission
@@ -906,7 +915,7 @@ namespace PlsqlDevAgent.Agent
                         continue;
                     }
                     if (cutOff)
-                        _ui.Notice(L.T("The answer was cut off because it reached the max tokens limit (Settings, Max tokens)."));
+                        _ui.Notice(L.T("The answer was cut off at the answer length limit (Settings, Max Tokens: {0}). The model's thinking counts too: raise the limit if your server allows it, or set 0 to let the server decide.", Config.MaxTokens.ToString("N0", L.Culture)));
                     else if (string.IsNullOrWhiteSpace(turn.Content))
                         _ui.Notice(L.T("The model returned an empty answer."));
                     else if (open.Count > 0 && !planMode && Config.AutoContinue && !userWaiting)

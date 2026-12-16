@@ -15,7 +15,7 @@
   --hover: rgba(184, 184, 184, .31); --list-hover: #f2f2f2; --list-active: #e8e8e8; --list-active-fg: #000000;
   --request: #ececec; --code: #ffffff; --inline-code: rgba(0, 0, 0, .06);
   --add: rgba(156, 204, 44, .25); --del: rgba(255, 0, 0, .15); --hunk: #0451a5;
-  --error: #e51400; --error-bg: #f2dede; --warning: #bf8803; --success: #388a34; --badge: #005fb8;
+  --error: #e51400; --error-bg: #f2dede; --warning: #bf8803; --success: #388a34; --badge: #005fb8; --logo: #3335b7;
   --kw: #0000ff; --str: #a31515; --com: #008000; --num: #098658;
   --scroll: rgba(100, 100, 100, .4); --scroll-hover: rgba(100, 100, 100, .7); --shadow: rgba(0, 0, 0, .16);
 }
@@ -27,7 +27,7 @@ body.dark {
   --hover: rgba(90, 93, 94, .31); --list-hover: #2a2d2e; --list-active: #04395e; --list-active-fg: #ffffff;
   --request: #262626; --code: #1f1f1f; --inline-code: rgba(255, 255, 255, .1);
   --add: rgba(156, 204, 44, .2); --del: rgba(255, 0, 0, .2); --hunk: #4fc1ff;
-  --error: #f85149; --error-bg: #5a1d1d; --warning: #cca700; --success: #89d185; --badge: #0078d4;
+  --error: #f85149; --error-bg: #5a1d1d; --warning: #cca700; --success: #89d185; --badge: #0078d4; --logo: #9496f7;
   --kw: #569cd6; --str: #ce9178; --com: #6a9955; --num: #b5cea8;
   --scroll: rgba(121, 121, 121, .4); --scroll-hover: rgba(100, 100, 100, .7); --shadow: rgba(0, 0, 0, .36);
 }
@@ -76,6 +76,13 @@ header .ctx { flex: 1; min-width: 0; color: var(--desc); font-size: 12px; white-
 .empty .logo { width: 48px; height: 48px; border-radius: 50%; background: var(--btn2); display: inline-flex; align-items: center; justify-content: center; color: var(--fg); }
 .empty .logo .ic { width: 26px; height: 26px; }
 .empty h2 { color: var(--fg-strong); font-weight: 600; font-size: 16px; margin: 12px 0 6px; }
+/* the PL/Pilot logo (UI/Web/logo-full.svg and logo-small.svg, put into the page by the chat window): brand blue, lighter in dark mode */
+.brand { color: var(--logo); display: inline-block; line-height: 0; }
+.brand svg { display: block; width: 100%; height: auto; }
+.empty .brand { width: 220px; max-width: 80%; cursor: pointer; }
+.about-card .brand { width: 200px; max-width: 100%; }
+.avatar.agent.has-logo { background: transparent; color: var(--logo); }
+.avatar.agent.has-logo .brand { width: 22px; }
 .empty .examples { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 16px; }
 .empty .examples button { border-radius: 12px; padding: 2px 10px; font-size: 12px; background: transparent; border-color: var(--widget-border); color: var(--fg); }
 .empty .examples button:hover { background: var(--hover); }
@@ -141,6 +148,9 @@ details.compacted .content { color: var(--fg); margin: 6px 0 0 20px; font-size: 
 .tool .tbody .label { font-size: 11px; color: var(--desc); padding: 4px 10px 0; text-transform: uppercase; letter-spacing: .04em; }
 .tool .tbody pre { max-height: 300px; overflow: auto; font-size: 12px; color: var(--fg); }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 8px 20px; font-size: 12px; }
+/* a long label (file path, object name) is shortened instead of stretching its button across the whole line; the tooltip has it all */
+.actions button { flex: none; max-width: min(100%, 340px); min-width: 0; }
+.actions button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .actions .result { color: var(--desc); white-space: pre-wrap; }
 .actions .result.bad, .notice .result.bad { color: var(--error); }
 .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--desc); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
@@ -164,6 +174,9 @@ details.compacted .content { color: var(--fg); margin: 6px 0 0 20px; font-size: 
 .approval.done { background: transparent; }
 .approval .verdict { padding: 6px 12px; display: flex; gap: 6px; align-items: center; color: var(--desc); }
 .approval .verdict.ok .ic { color: var(--success); } .approval .verdict.bad .ic { color: var(--error); }
+/* the lines sit in a box as wide as the longest line (at least the visible width): the red and green backgrounds then
+   reach the end of every line also when the diff scrolls sideways (they used to stop at the edge of the visible part) */
+.diff .dlines { display: inline-block; min-width: 100%; vertical-align: top; }
 .diff .add { background: var(--add); display: block; }
 .diff .del { background: var(--del); display: block; }
 .diff .hunk { color: var(--hunk); display: block; }
@@ -462,7 +475,7 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
       <div class="row"><input id="Model" list="models"><button id="btnTest">Test</button></div><div id="testResult"></div></div>
     <datalist id="models"></datalist>
     <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Temperature</div><input id="Temperature" type="number" step="0.1" min="0" max="2"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Max Tokens</div><div class="s-desc">Maximum length of one answer.</div><input id="MaxTokens" type="number" min="0"></div>
+    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Max Tokens</div><div class="s-desc">Maximum length of one answer of the model, in tokens – its thinking counts too. When long thinking reaches it, the answer is cut off and the agent continues automatically. Raise it if your server allows (e.g. 16,000–32,000); 0 = not sent, the server decides.</div><input id="MaxTokens" type="number" min="0"></div>
     <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Context Window</div><div class="s-desc">Context size of the model in tokens (token meter and automatic compaction).</div><input id="ContextWindowTokens" type="number" min="4096"><div id="ctxDetect" class="s-desc"></div></div>
     <div class="setting check"><div class="s-title"><span class="s-cat">Server: </span>Detect Context Window</div><label><input type="checkbox" id="DetectContextWindow"><span class="s-desc">Ask the server for the context size of the model (on Test, when the model changes and after its first answer) and set Context Window to it.</span></label></div>
     <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Compact At</div><div class="s-desc">Summarize older messages when the conversation uses this percentage of the context window (0 = never).</div><input id="CompactAtPercent" type="number" min="0" max="95"></div>
@@ -578,6 +591,9 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
   </div>
 </div>
 
+<!-- the logos: the chat window replaces the placeholders with UI/Web/logo-full.svg and logo-small.svg -->
+<template id="logo-full"><!--LOGO_FULL--></template>
+<template id="logo-small"><!--LOGO_SMALL--></template>
 <div id="about" class="overlay">
   <div class="about-card">
     <span class="logo" id="aboutLogo"></span>
@@ -688,7 +704,7 @@ const DE = {
   'LLM Server': 'LLM-Server', 'Server:': 'Server:', 'Base URL': 'Basis-URL', 'OpenAI compatible endpoint, e.g. http://llm-server:8000/v1': 'OpenAI-kompatibler Endpunkt, z. B. http://llm-server:8000/v1',
   'API Key': 'API-Schlüssel', 'Optional. Stored encrypted for your Windows user.': 'Optional. Wird verschlüsselt für Ihren Windows-Benutzer gespeichert.',
   'Model': 'Modell', 'Use Test to check the connection and list the available models.': 'Mit „Testen“ die Verbindung prüfen und die verfügbaren Modelle auflisten.', 'Test': 'Testen',
-  'Temperature': 'Temperatur', 'Max Tokens': 'Max. Tokens', 'Maximum length of one answer.': 'Maximale Länge einer Antwort.',
+  'Temperature': 'Temperatur', 'Max Tokens': 'Max. Tokens', 'Maximum length of one answer of the model, in tokens – its thinking counts too. When long thinking reaches it, the answer is cut off and the agent continues automatically. Raise it if your server allows (e.g. 16,000–32,000); 0 = not sent, the server decides.': 'Maximale Länge einer Antwort des Modells in Tokens – sein Nachdenken zählt mit. Erreicht langes Nachdenken sie, wird die Antwort abgeschnitten und der Agent setzt automatisch fort. Erhöhen, wenn Ihr Server es erlaubt (z. B. 16.000–32.000); 0 = nicht senden, der Server entscheidet.',
   'Context Window': 'Kontextfenster', 'Detect Context Window': 'Kontextfenster ermitteln',
   'Ask the server for the context size of the model (on Test, when the model changes and after its first answer) and set Context Window to it.':
     'Den Server nach der Kontextgröße des Modells fragen (beim Testen, beim Modellwechsel und nach seiner ersten Antwort) und das Kontextfenster darauf setzen.',
@@ -980,6 +996,10 @@ const ICON_PATHS = {
 function icon(name, cls) {
   return '<svg class="ic' + (cls ? ' ' + cls : '') + '" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">' + (ICON_PATHS[name] || '') + '</svg>';
 }
+/** The PL/Pilot logo ('full': wide, 'small': square) as markup, or '' when the page was opened without it (then the compass). */
+const LOGOS = {};
+['full', 'small'].forEach(k => { const tpl = document.getElementById('logo-' + k); const s = tpl ? tpl.innerHTML.trim() : ''; LOGOS[k] = s.startsWith('<svg') ? s : ''; });
+function logo(kind) { return LOGOS[kind] ? '<span class="brand">' + LOGOS[kind] + '</span>' : ''; }
 $('btnNew').innerHTML = icon('add');
 $('btnHistory').innerHTML = icon('history');
 $('btnSettings').innerHTML = icon('gear');
@@ -1016,7 +1036,7 @@ function fmtTokens(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 
 function head(kind, mode) {
   return kind === 'user'
     ? '<div class="msg-head"><span class="avatar user">' + icon('account') + '</span>' + t('You') + (mode === 'plan' ? '<span class="tag">Plan</span>' : '') + '</div>'
-    : '<div class="msg-head"><span class="avatar agent">' + icon('compass') + '</span>PL/Pilot</div>';
+    : '<div class="msg-head">' + (LOGOS.small ? '<span class="avatar agent has-logo">' + logo('small') + '</span>' : '<span class="avatar agent">' + icon('compass') + '</span>') + 'PL/Pilot</div>';
 }
 
 // ---------------------------------------------------------------- mode (Agent / Plan) and task list
@@ -1420,20 +1440,21 @@ const EXAMPLES = ['Explain the code in the active editor', '/review', 'Add excep
 function showEmpty() {
   messagesEl.innerHTML = '';
   assistants = {}; tools = {}; approvals = {}; needHead = true;
-  const e = el('div', 'empty', '<span class="logo">' + icon('compass') + '</span><h2>PL/Pilot</h2>' +
+  const e = el('div', 'empty', (logo('full') || '<span class="logo">' + icon('compass') + '</span>') + '<h2>PL/Pilot</h2>' +
     '<div>' + t('Reads and edits your editor windows, inspects the database, runs queries and compiles code. Every change needs your approval.') + '</div>');
   const ex = el('div', 'examples');
   EXAMPLES.map(x => t(x)).forEach(x => { const b = el('button', null, esc(x)); b.onclick = () => { inputEl.value = x; inputEl.focus(); autosize(); }; ex.appendChild(b); });
   e.appendChild(ex);
   e.appendChild(el('div', 'tips', t('Type {0} for commands, {1} to attach an object or file, {2} for previous prompts.', '<code>/</code>', '<code>@</code>', '<code>↑</code>')));
-  e.querySelector('.logo').onclick = openAbout; // a little easter egg
+  e.querySelector('.brand, .logo').onclick = openAbout; // a little easter egg
   messagesEl.appendChild(e);
 }
 
 // ---------------------------------------------------------------- about
 let appVersion = '';
 function openAbout() {
-  $('aboutLogo').innerHTML = icon('compass');
+  $('aboutLogo').className = LOGOS.full ? '' : 'logo';
+  $('aboutLogo').innerHTML = logo('full') || icon('compass');
   $('aboutVersion').textContent = appVersion ? t('Version {0}', appVersion) : '';
   $('about').classList.add('open');
   $('btnCloseAbout').focus();
@@ -1583,9 +1604,9 @@ function toolEnd(m) {
   d.querySelector('.result').innerHTML = '<div class="label">' + t('Output') + '</div><pre>' + esc(m.result || '') + '</pre>';
   const meta = m.meta || {};
   const buttons = [];
-  (meta.undo || []).forEach(u => buttons.push('<button class="small" data-undo="' + esc(u.id) + '" title="' + t('Put the previous text back') + '">' + icon('discard') + '<span> ' + esc(t('Revert {0}', u.label)) + '</span></button>'));
+  (meta.undo || []).forEach(u => buttons.push('<button class="small" data-undo="' + esc(u.id) + '" title="' + esc(t('Revert {0}', u.label) + ' – ' + t('Put the previous text back')) + '">' + icon('discard') + '<span> ' + esc(t('Revert {0}', u.label)) + '</span></button>'));
   if (meta.rewind) buttons.push('<button class="small" data-rewind-call="' + esc(m.callId) + '" title="' + t('Undo the changes of this step and of everything after it') + '">' + icon('rewind') + '<span> ' + t('Undo from here') + '</span></button>');
-  (meta.backups || []).forEach(b => buttons.push('<button class="small" data-restore="' + esc(b.id) + '" data-label="' + esc(b.label) + '" title="' + t('Compile the version that was in the database before this change') + '">' + icon('retry') + '<span> ' + esc(t('Restore previous {0}', b.label)) + '</span></button>'));
+  (meta.backups || []).forEach(b => buttons.push('<button class="small" data-restore="' + esc(b.id) + '" data-label="' + esc(b.label) + '" title="' + esc(t('Restore previous {0}', b.label) + ' – ' + t('Compile the version that was in the database before this change')) + '">' + icon('retry') + '<span> ' + esc(t('Restore previous {0}', b.label)) + '</span></button>'));
   if (buttons.length) d.after(el('div', 'actions', buttons.join('') + '<span class="result"></span>'));
   follow();
 }
@@ -1600,10 +1621,10 @@ function actionDone(selector, m, doneLabel, undo) {
   });
 }
 function renderDiff(diff) {
-  return '<pre class="diff">' + String(diff).split('\n').map(l => {
+  return '<pre class="diff"><span class="dlines">' + String(diff).split('\n').map(l => {
     const cls = l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : /^\d+ line/.test(l) ? 'meta' : '';
     return cls ? '<span class="' + cls + '">' + esc(l) + '</span>' : esc(l) + '\n';
-  }).join('') + '</pre>';
+  }).join('') + '</span></pre>';
 }
 function approval(m) {
   const card = el('div', 'approval');

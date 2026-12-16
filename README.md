@@ -1,5 +1,10 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo/plpilot-full-dark.svg">
+  <img src="docs/images/logo/plpilot-full.svg" alt="PL/Pilot logo" width="420">
+</picture>
+
 # PL/Pilot — AI agent for PL/SQL Developer
 
 **An AI coding agent plug-in that works inside PL/SQL Developer, for Oracle SQL and PL/SQL.**
@@ -122,6 +127,11 @@ OpenRouter, llama.cpp and LM Studio report it in their model data; Ollama decide
 so PL/Pilot checks again after the model's first answer and corrects the setting (with a notice in the chat).
 A setting larger than the server's real window would let the server silently cut off the start of the
 conversation, system prompt included. Switch off *Detect Context Window* to keep a value of your own.
+
+**Max Tokens** (default 8,192) limits one answer of the model, and its thinking counts too. When a reasoning model
+thinks longer than that, its answer is cut off and PL/Pilot continues automatically – while it was still thinking, it
+asks the model to think less and act, since the cut-off thinking is lost. If you see *The answer was cut off …* often,
+raise the limit as far as your server allows (e.g. 16,000–32,000), or set 0 to send none and let the server decide.
 
 | Server | Base URL | Notes |
 |---|---|---|
@@ -468,8 +478,9 @@ optional editors), but a plain C# compiler is not enough: the `csc.exe` that com
 | `PlsqlDevAgent\PlsqlDevAgent.Core.dll` | the plug-in itself (C#, .NET Framework 4.8) | **.NET SDK 6 or newer** (free; installs without admin rights via `dotnet-install.ps1` or the zip) and access to NuGet (nuget.org or an internal mirror) for Newtonsoft.Json 13.0.3, Microsoft.Web.WebView2 1.0.2903.40 and, without the .NET 4.8 Developer Pack, the reference assemblies |
 | `PlsqlDevAgent.dll` | the small native loader PL/SQL Developer loads (C++, about 370 lines) | **Build Tools for Visual Studio** with the *Desktop development with C++* workload (MSVC + Windows SDK; the installer needs admin rights, and its use is covered by Visual Studio licensing) – **or** a prebuilt loader with `-ShimFrom` |
 
-The loader's C++ code has not changed since the first release (only its version resource does), so builds that reuse a
-prebuilt loader need nothing but the .NET SDK. Optional: Node.js or Bun, used to syntax-check the chat page.
+The loader's C++ code rarely changes (last in 0.12.0: the logo on the Chat button), so builds that reuse a prebuilt
+loader need nothing but the .NET SDK. A loader of an older release works with a newer plug-in; it only shows the compass
+instead of the logo on the Chat button. Optional: Node.js or Bun, used to syntax-check the chat page.
 
 ```powershell
 .\build.ps1                                   # full build -> dist\PLPilot.zip, .zip.sha256 and dist\PLPilot.cdx.json
@@ -491,7 +502,7 @@ hashes, licenses) and the parts of Windows it runs on (.NET Framework 4.8 with i
 
 ```powershell
 curl.exe -X POST "https://dtrack.example/api/v1/bom" -H "X-Api-Key: $env:DT_API_KEY" `
-  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.11.0" -F "bom=@dist\PLPilot.cdx.json"
+  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.12.0" -F "bom=@dist\PLPilot.cdx.json"
 ```
 
 ### Testing
