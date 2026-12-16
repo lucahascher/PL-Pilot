@@ -84,10 +84,9 @@ foreach ($target in "src\PlsqlDevAgent.Core\UI\Web", "website\src\lib\assets") {
     Write-Text (Join-Path $Root "$target\logo-small.svg") (To-Inline $small)
 }
 
-# browser tab: the colour attribute of <svg> is what currentColor means – blue; the style element makes it lighter in a
-# dark browser (should a policy block that style, the tab keeps the blue)
+# browser tab: the blue of the website's download button, in light and dark browsers alike (like the logo on the site);
+# the colour attribute of <svg> is what currentColor means
 $fav = (To-Inline $small).Replace(' role="img" aria-label="PL/Pilot" focusable="false"', " color=`"$blue`"")
-$fav = $fav -replace '(<svg\b[^>]*>)', "`$1<style>@media (prefers-color-scheme:dark){svg{color:$blueDark}}</style>"
 Write-Text (Join-Path $Root "website\static\favicon.svg") $fav
 
 # PL/SQL Developer button: 21 x 21 raster, the IDE's icon colour (recoloured in dark themes like its own icons); no clip

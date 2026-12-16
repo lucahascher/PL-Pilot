@@ -1,5 +1,6 @@
 <script lang="ts">
-	// The PL/Pilot logo, inline so it takes the site's blue (lighter in dark mode) through currentColor.
+	// The PL/Pilot logo, inline so it takes the site's blue through currentColor – the blue of the download button, in
+	// light and dark mode alike (the user's choice).
 	// The files are made by tools/New-LogoAssets.ps1 from docs/images/logo/source; their colours are SVG attributes,
 	// not style attributes, which the site's Content-Security-Policy would block (the logo turned black then).
 	import full from '#lib/assets/logo-full.svg?raw';
@@ -20,7 +21,7 @@
 </script>
 
 <span
-	class="inline-block shrink-0 leading-none text-brand-600 dark:text-brand-400 [&>svg]:block [&>svg]:h-full [&>svg]:w-auto {className}"
+	class="inline-block shrink-0 leading-none text-brand-600 [&>svg]:block [&>svg]:h-full [&>svg]:w-auto {className}"
 	aria-hidden={decorative ? 'true' : undefined}
 >
 	<!-- eslint-disable-next-line svelte/no-at-html-tags -- our own SVG file from the repository -->
