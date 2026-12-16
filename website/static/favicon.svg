@@ -1,57 +1,57 @@
-<svg viewBox="0 0 1001 1001" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" xmlns:serif="http://www.serif.com/" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:1.5;"><style>svg{color:#3335B7}@media (prefers-color-scheme:dark){svg{color:#9496F7}}</style>
+<svg color="#005fb8" viewBox="0 0 1001 1001" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" xmlns:serif="http://www.serif.com/" fill-rule="evenodd" clip-rule="evenodd" stroke-linecap="round" stroke-linejoin="round" stroke-miterlimit="1.5"><style>@media (prefers-color-scheme:dark){svg{color:#4daafc}}</style>
     <g transform="matrix(1,0,0,1,-8524.41,-1601.39)">
         <g transform="matrix(2.27932,0,0,2.10182,-302.513,-246.237)">
             <g transform="matrix(0.438727,0,0,0.475779,102.464,27.2592)">
-                <circle cx="9093.55" cy="2290.51" r="500.179" style="fill:none;"/>
+                <circle cx="9093.55" cy="2290.51" r="500.179" fill="none"/>
                 <clipPath id="_clip1">
                     <circle cx="9093.55" cy="2290.51" r="500.179"/>
                 </clipPath>
                 <g clip-path="url(#_clip1)">
                     <g transform="matrix(2.27932,0,0,2.10182,2046.85,-64.7098)">
                         <g transform="matrix(-0.438411,0.0180546,-0.0099318,-0.283624,5164.37,1502.24)">
-                            <path d="M4995.77,1550.32L4991.92,1519.12L4981.85,1547.26L4995.77,1550.32Z" style="fill:currentColor;stroke:currentColor;stroke-width:9.14px;"/>
+                            <path d="M4995.77,1550.32L4991.92,1519.12L4981.85,1547.26L4995.77,1550.32Z" fill="currentColor" stroke="currentColor" stroke-width="9.14"/>
                         </g>
                         <g transform="matrix(0.578458,0,0,0.62731,-744.894,170.992)">
-                            <path d="M6328.4,1482.71L6318.18,1483.22C6319.65,1463.79 6335.9,1448.45 6355.72,1448.45C6374.23,1448.45 6389.65,1461.85 6392.78,1479.47L6382.5,1479.99C6380.02,1467.43 6368.93,1457.95 6355.65,1457.95C6341.43,1457.95 6329.72,1468.82 6328.4,1482.71Z" style="fill:currentColor;stroke:currentColor;stroke-width:5.71px;"/>
+                            <path d="M6328.4,1482.71L6318.18,1483.22C6319.65,1463.79 6335.9,1448.45 6355.72,1448.45C6374.23,1448.45 6389.65,1461.85 6392.78,1479.47L6382.5,1479.99C6380.02,1467.43 6368.93,1457.95 6355.65,1457.95C6341.43,1457.95 6329.72,1468.82 6328.4,1482.71Z" fill="currentColor" stroke="currentColor" stroke-width="5.71"/>
                         </g>
                         <g transform="matrix(0.291425,0,0,0.316037,1079.35,632.902)">
-                            <path d="M6318.24,1482.51C6320.04,1463.41 6336.15,1448.45 6355.72,1448.45C6373.99,1448.45 6389.24,1461.5 6392.65,1478.78L6318.24,1482.51Z" style="fill:currentColor;stroke:currentColor;stroke-width:11.33px;"/>
+                            <path d="M6318.24,1482.51C6320.04,1463.41 6336.15,1448.45 6355.72,1448.45C6373.99,1448.45 6389.24,1461.5 6392.65,1478.78L6318.24,1482.51Z" fill="currentColor" stroke="currentColor" stroke-width="11.33"/>
                         </g>
                         <g transform="matrix(-0.438727,0,0,0.475779,4902.76,375.39)">
-                            <path d="M4359.06,1530.03L4995.77,1559.28L4359.06,1594.1L4359.06,1530.03Z" style="fill:currentColor;stroke:currentColor;stroke-width:7.53px;"/>
+                            <path d="M4359.06,1530.03L4995.77,1559.28L4359.06,1594.1L4359.06,1530.03Z" fill="currentColor" stroke="currentColor" stroke-width="7.53"/>
                         </g>
                         <g transform="matrix(-0.438727,0,0,0.475779,4902.76,375.39)">
-                            <path d="M4359.06,1605.82L4359.06,1630.12L4995.77,1568.64L4359.06,1605.82Z" style="fill:currentColor;stroke:currentColor;stroke-width:7.53px;"/>
+                            <path d="M4359.06,1605.82L4359.06,1630.12L4995.77,1568.64L4359.06,1605.82Z" fill="currentColor" stroke="currentColor" stroke-width="7.53"/>
                         </g>
                         <g transform="matrix(-0.438411,0.0180546,-0.0099318,-0.283624,5093.22,1494.74)">
-                            <path d="M4995.77,1550.32L4991.92,1519.12L4981.85,1547.26L4995.77,1550.32Z" style="fill:currentColor;stroke:currentColor;stroke-width:9.14px;"/>
+                            <path d="M4995.77,1550.32L4991.92,1519.12L4981.85,1547.26L4995.77,1550.32Z" fill="currentColor" stroke="currentColor" stroke-width="9.14"/>
                         </g>
                         <g transform="matrix(0.438411,0.0180546,0.0099318,-0.283624,1018.36,1501.09)">
-                            <path d="M4995.77,1550.32L4991.92,1519.12L4981.85,1547.26L4995.77,1550.32Z" style="fill:currentColor;stroke:currentColor;stroke-width:9.14px;"/>
+                            <path d="M4995.77,1550.32L4991.92,1519.12L4981.85,1547.26L4995.77,1550.32Z" fill="currentColor" stroke="currentColor" stroke-width="9.14"/>
                         </g>
                         <g transform="matrix(-0.578458,0,0,0.62731,6927.63,169.839)">
-                            <path d="M6328.4,1482.71L6318.18,1483.22C6319.65,1463.79 6335.9,1448.45 6355.72,1448.45C6374.23,1448.45 6389.65,1461.85 6392.78,1479.47L6382.5,1479.99C6380.02,1467.43 6368.93,1457.95 6355.65,1457.95C6341.43,1457.95 6329.72,1468.82 6328.4,1482.71Z" style="fill:currentColor;stroke:currentColor;stroke-width:5.71px;"/>
+                            <path d="M6328.4,1482.71L6318.18,1483.22C6319.65,1463.79 6335.9,1448.45 6355.72,1448.45C6374.23,1448.45 6389.65,1461.85 6392.78,1479.47L6382.5,1479.99C6380.02,1467.43 6368.93,1457.95 6355.65,1457.95C6341.43,1457.95 6329.72,1468.82 6328.4,1482.71Z" fill="currentColor" stroke="currentColor" stroke-width="5.71"/>
                         </g>
                         <g transform="matrix(-0.291425,0,0,0.316037,5103.39,631.75)">
-                            <path d="M6318.24,1482.51C6320.04,1463.41 6336.15,1448.45 6355.72,1448.45C6373.99,1448.45 6389.24,1461.5 6392.65,1478.78L6318.24,1482.51Z" style="fill:currentColor;stroke:currentColor;stroke-width:11.33px;"/>
+                            <path d="M6318.24,1482.51C6320.04,1463.41 6336.15,1448.45 6355.72,1448.45C6373.99,1448.45 6389.24,1461.5 6392.65,1478.78L6318.24,1482.51Z" fill="currentColor" stroke="currentColor" stroke-width="11.33"/>
                         </g>
                         <g transform="matrix(0.438727,0,0,0.475779,1279.97,374.237)">
-                            <path d="M4359.06,1530.03L4995.77,1559.28L4359.06,1594.1L4359.06,1530.03Z" style="fill:currentColor;stroke:currentColor;stroke-width:7.53px;"/>
+                            <path d="M4359.06,1530.03L4995.77,1559.28L4359.06,1594.1L4359.06,1530.03Z" fill="currentColor" stroke="currentColor" stroke-width="7.53"/>
                         </g>
                         <g transform="matrix(0.438727,0,0,0.475779,1279.97,374.237)">
-                            <path d="M4359.06,1605.82L4359.06,1630.12L4995.77,1568.64L4359.06,1605.82Z" style="fill:currentColor;stroke:currentColor;stroke-width:7.53px;"/>
+                            <path d="M4359.06,1605.82L4359.06,1630.12L4995.77,1568.64L4359.06,1605.82Z" fill="currentColor" stroke="currentColor" stroke-width="7.53"/>
                         </g>
                         <g transform="matrix(0.438411,0.0180546,0.0099318,-0.283624,1089.51,1493.59)">
-                            <path d="M4995.77,1550.32L4991.92,1519.12L4981.85,1547.26L4995.77,1550.32Z" style="fill:currentColor;stroke:currentColor;stroke-width:9.14px;"/>
+                            <path d="M4995.77,1550.32L4991.92,1519.12L4981.85,1547.26L4995.77,1550.32Z" fill="currentColor" stroke="currentColor" stroke-width="9.14"/>
                         </g>
                         <g transform="matrix(0.438727,0,0,0.362763,1929.98,-185.206)">
-                            <path d="M2545.74,3740.28C2545.72,3740.28 2545.7,3740.28 2545.68,3740.28L2545.68,3846.54L2546.04,3879.85L2456,3879.32L2456.68,3846.54L2456.68,3426.3L2545.68,3426.3L2545.68,3426.76C2545.7,3426.76 2545.72,3426.76 2545.74,3426.75L2545.74,3505.13C2545.72,3505.14 2545.7,3505.14 2545.68,3505.14L2545.68,3661.9C2545.7,3661.9 2545.72,3661.9 2545.74,3661.9L2545.74,3740.28ZM2559.63,3426.31C2560.35,3426.3 2561.07,3426.3 2561.79,3426.3C2648.56,3426.3 2715.01,3496.75 2715.01,3583.52C2715.01,3670.29 2648.56,3740.74 2561.79,3740.74C2561.07,3740.74 2560.35,3740.73 2559.63,3740.72L2559.89,3640.63C2601.47,3638.6 2630.34,3625.6 2630.34,3583.52C2630.34,3541.44 2600.69,3527.43 2559.11,3525.4L2559.63,3426.31Z" style="fill:currentColor;stroke:currentColor;stroke-width:8.47px;"/>
+                            <path d="M2545.74,3740.28C2545.72,3740.28 2545.7,3740.28 2545.68,3740.28L2545.68,3846.54L2546.04,3879.85L2456,3879.32L2456.68,3846.54L2456.68,3426.3L2545.68,3426.3L2545.68,3426.76C2545.7,3426.76 2545.72,3426.76 2545.74,3426.75L2545.74,3505.13C2545.72,3505.14 2545.7,3505.14 2545.68,3505.14L2545.68,3661.9C2545.7,3661.9 2545.72,3661.9 2545.74,3661.9L2545.74,3740.28ZM2559.63,3426.31C2560.35,3426.3 2561.07,3426.3 2561.79,3426.3C2648.56,3426.3 2715.01,3496.75 2715.01,3583.52C2715.01,3670.29 2648.56,3740.74 2561.79,3740.74C2561.07,3740.74 2560.35,3740.73 2559.63,3740.72L2559.89,3640.63C2601.47,3638.6 2630.34,3625.6 2630.34,3583.52C2630.34,3541.44 2600.69,3527.43 2559.11,3525.4L2559.63,3426.31Z" fill="currentColor" stroke="currentColor" stroke-width="8.47"/>
                         </g>
                         <g transform="matrix(0.438727,0,0,-0.362763,2054.35,2464.23)">
-                            <path d="M2546.27,3415.59L2502,3415.59L2502,3415.55L2457.31,3415.55L2457.31,3415.59L2457.05,3415.59L2457.05,3426.3L2456.68,3426.3L2456.68,3846.54L2456.93,3877.19L2546.23,3877.19L2545.68,3846.54L2545.68,3740.28L2545.74,3740.28L2545.74,3661.9L2545.68,3661.9L2545.68,3505.14L2545.74,3505.13L2545.74,3475.56L2546.27,3475.56L2546.27,3415.59Z" style="fill:currentColor;stroke:currentColor;stroke-width:8.47px;"/>
+                            <path d="M2546.27,3415.59L2502,3415.59L2502,3415.55L2457.31,3415.55L2457.31,3415.59L2457.05,3415.59L2457.05,3426.3L2456.68,3426.3L2456.68,3846.54L2456.93,3877.19L2546.23,3877.19L2545.68,3846.54L2545.68,3740.28L2545.74,3740.28L2545.74,3661.9L2545.68,3661.9L2545.68,3505.14L2545.74,3505.13L2545.74,3475.56L2546.27,3475.56L2546.27,3415.59Z" fill="currentColor" stroke="currentColor" stroke-width="8.47"/>
                         </g>
                         <g transform="matrix(0.438727,0,0,0.475779,182.429,412.643)">
-                            <rect x="6828.96" y="1621.4" width="88.468" height="87.574" style="fill:currentColor;stroke:currentColor;stroke-width:7.5px;"/>
+                            <rect x="6828.96" y="1621.4" width="88.468" height="87.574" fill="currentColor" stroke="currentColor" stroke-width="7.5"/>
                         </g>
                     </g>
                 </g>

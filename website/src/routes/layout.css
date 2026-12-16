@@ -18,9 +18,6 @@
 	--color-brand-800: #0a3f73;
 	--color-brand-900: #0c2f52;
 	--color-brand-950: #081d33;
-	/* the logo (docs/images/logo): its blue, and the same blue lighter for dark backgrounds */
-	--color-logo: #3335b7;
-	--color-logo-light: #9496f7;
 }
 
 @layer base {

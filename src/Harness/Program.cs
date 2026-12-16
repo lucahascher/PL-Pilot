@@ -1883,7 +1883,11 @@ namespace PlsqlDevAgent.Harness
                                   "document.body.classList.add('dark'); const dark = getComputedStyle(b).color; document.body.classList.remove('dark'); return light + '|' + dark; })()");
             await Js("closeAbout()");
             Check($"the logo is in the empty chat ({empty}), the agent's avatar ({avatar}) and About ({colors})",
-                empty == "0 0 1742 361" && avatar.Contains("has-logo") && avatar.EndsWith("|true") && colors == "rgb(51, 53, 183)|rgb(148, 150, 247)");
+                empty == "0 0 1742 361" && avatar.Contains("has-logo") && avatar.EndsWith("|true") && colors == "rgb(0, 95, 184)|rgb(77, 170, 252)");
+            // the colours are SVG attributes: a strict Content-Security-Policy (the website's) blocks style attributes
+            var logoMarkup = await Js("LOGOS.full + LOGOS.small");
+            Check("the logo files have no style attributes (a strict CSP would turn the logo black)",
+                !logoMarkup.Contains(" style=") && logoMarkup.Contains("fill=\"currentColor\""));
             Check("title bar: the logo as window icon, a light one for the dark title bar",
                 ChatForm.WindowIcon(false) != null && ChatForm.WindowIcon(true) != null && !ReferenceEquals(ChatForm.WindowIcon(false), ChatForm.WindowIcon(true))
                 && ReferenceEquals(_chat.Icon, ChatForm.WindowIcon(false)));

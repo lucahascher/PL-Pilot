@@ -6,10 +6,11 @@
 
 - **The PL/Pilot logo.** The wide logo is in the empty chat, in *About* and at the top of the README and the website;
   the square one is the agent's avatar in the chat, the icon of the chat window's title bar, the favicon of the website
-  and the image of the *Chat* button in PL/SQL Developer's toolbar and ribbon. In dark mode (chat window, title bar,
-  website, README on GitHub) a lighter blue is used; the toolbar button takes PL/SQL Developer's icon colour, so the
-  IDE's themes recolour it like its own icons. All files are made from the two originals in `docs/images/logo` by
-  `tools\New-LogoAssets.ps1`.
+  and the image of the *Chat* button in PL/SQL Developer's toolbar and ribbon. It has PL/Pilot's blue – the blue of
+  the chat window and the website – and its lighter blue in dark mode (chat window, title bar, website, README on
+  GitHub); the toolbar button takes PL/SQL Developer's icon colour, so the IDE's themes recolour it like its own icons.
+  All files are made from the two originals in `docs/images/logo/source` by `tools\New-LogoAssets.ps1`, with the
+  colours as SVG attributes (a strict Content-Security-Policy, like the website's, blocks style attributes).
 - **The checksum on the download page.** The website shows the version of the newest release and the SHA-256 of its
   `PLPilot.zip` under the download button and in the install steps, where the check command now contains the checksum
   (one line to copy). The site reads them when it is built – GitHub's own checksum of the uploaded zip, else the

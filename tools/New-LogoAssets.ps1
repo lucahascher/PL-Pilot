@@ -1,15 +1,22 @@
 <#
 .SYNOPSIS
-  Derives every logo file of PL/Pilot from the two originals in docs\images\logo:
-    plpilot-full.svg   wide logo (wings spread)          plpilot-small.svg   square logo (round crop)
+  Derives every logo file of PL/Pilot from the two originals in docs\images\logo\source (unchanged as delivered):
+    PLpilot_full.svg   wide logo (wings spread)          PLpilot_small.svg   square logo (round crop)
+
+  All variants use PL/Pilot's blue – the blue of the chat window and the website (#005fb8), and their lighter blue on
+  dark backgrounds (#4daafc) – instead of the colour of the originals.
 
   Writes (run it again after the originals change, then commit the results):
-    docs\images\logo\*-dark.svg                     for dark backgrounds (README on GitHub in dark mode)
+    docs\images\logo\plpilot-*.svg, *-dark.svg      README (light / dark mode on GitHub)
     src\PlsqlDevAgent.Core\UI\Web\logo-*.svg        chat window (inline, colour from the page: currentColor)
-    src\PlsqlDevAgent.Core\UI\Icons\plpilot*.ico    chat window title bar / taskbar (light and dark title bar)
+    src\PlsqlDevAgent.Core\UI\Icons\plpilot*.ico    chat window title bar (light and dark title bar)
     src\Shim\plpilot-toolbar.svg                    PL/SQL Developer toolbar / ribbon button (IDE icon colour)
     website\src\lib\assets\logo-*.svg               website (inline, currentColor)
-    website\static\favicon.svg                      browser tab (follows the browser's light / dark mode)
+    website\static\favicon.svg                      browser tab (lighter when the browser is dark)
+
+  Colours and sizes are written as SVG attributes, not as style="…": a strict Content-Security-Policy blocks inline
+  styles (the website has one – with style attributes the logo turned black there), and simple SVG renderers such as
+  PL/SQL Developer's understand attributes best.
 
   The .ico files are rendered with Microsoft Edge (headless); without Edge they are left as they are.
 #>
@@ -17,46 +24,75 @@ param([string]$Root = (Split-Path $PSScriptRoot -Parent))
 
 $ErrorActionPreference = "Stop"
 $logoDir = Join-Path $Root "docs\images\logo"
-$brand = "rgb(51,53,183)"      # the colour of the originals (#3335B7)
-$light = "#9496F7"             # the same blue, light enough for dark backgrounds
+$sourceDir = Join-Path $logoDir "source"
+$original = "rgb(51,53,183)"   # the colour of the originals
+$blue = "#005fb8"              # PL/Pilot's blue on light backgrounds (chat window, website)
+$blueDark = "#4daafc"          # the same blue on dark backgrounds (chat window and website in dark mode)
 $ideColor = "#434A54"          # PL/SQL Developer recolours this one for its dark themes
 $utf8 = New-Object Text.UTF8Encoding($false)
 
-function Read-Svg([string]$name) { [IO.File]::ReadAllText((Join-Path $logoDir $name), [Text.Encoding]::UTF8) }
 function Write-Text([string]$path, [string]$text) {
     New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
     [IO.File]::WriteAllText($path, $text, $utf8)
     Write-Host "  $path"
 }
+
+# style="fill:x;stroke-width:9px" -> fill="x" stroke-width="9"
+function To-Attributes([string]$svg) {
+    [regex]::Replace($svg, '\sstyle="([^"]*)"', {
+        param($m)
+        $out = ""
+        foreach ($decl in $m.Groups[1].Value.Split(';')) {
+            $p = $decl.Split(':', 2)
+            if ($p.Count -ne 2 -or -not $p[0].Trim()) { continue }
+            $name = $p[0].Trim()
+            $value = $p[1].Trim()
+            if ($name -eq "stroke-width") { $value = $value -replace 'px$', '' }
+            $out += " $name=`"$value`""
+        }
+        $out
+    })
+}
+
+function Read-Original([string]$name) {
+    $svg = [IO.File]::ReadAllText((Join-Path $sourceDir $name), [Text.Encoding]::UTF8)
+    if (-not $svg.Contains($original)) { throw "$name no longer uses $original - adjust `$original in this script." }
+    $svg = To-Attributes $svg
+    if ($svg -match '\sstyle=') { throw "$name still has style attributes after the conversion." }
+    $svg
+}
+
 # inline use: no XML prolog / doctype, no fixed size, the colour from CSS (currentColor)
-function To-Inline([string]$svg, [string]$label) {
+function To-Inline([string]$svg) {
     $s = $svg -replace '(?s)^.*?(<svg\b)', '$1'
     $s = $s -replace ' width="100%" height="100%"', ''
-    $s = $s.Replace($brand, "currentColor")
-    $s = $s -replace '<svg\b', "<svg role=`"img`" aria-label=`"$label`" focusable=`"false`""
+    $s = $s.Replace($original, "currentColor")
+    $s = $s -replace '<svg\b', '<svg role="img" aria-label="PL/Pilot" focusable="false"'
     $s.Trim() + "`n"
 }
 
-$full = Read-Svg "plpilot-full.svg"
-$small = Read-Svg "plpilot-small.svg"
-if (-not $full.Contains($brand) -or -not $small.Contains($brand)) { throw "The originals no longer use $brand - adjust `$brand in this script." }
+$full = Read-Original "PLpilot_full.svg"
+$small = Read-Original "PLpilot_small.svg"
 
 Write-Host "== Logo variants"
-Write-Text (Join-Path $logoDir "plpilot-full-dark.svg") $full.Replace($brand, $light)
-Write-Text (Join-Path $logoDir "plpilot-small-dark.svg") $small.Replace($brand, $light)
+Write-Text (Join-Path $logoDir "plpilot-full.svg") $full.Replace($original, $blue)
+Write-Text (Join-Path $logoDir "plpilot-small.svg") $small.Replace($original, $blue)
+Write-Text (Join-Path $logoDir "plpilot-full-dark.svg") $full.Replace($original, $blueDark)
+Write-Text (Join-Path $logoDir "plpilot-small-dark.svg") $small.Replace($original, $blueDark)
 foreach ($target in "src\PlsqlDevAgent.Core\UI\Web", "website\src\lib\assets") {
-    Write-Text (Join-Path $Root "$target\logo-full.svg") (To-Inline $full "PL/Pilot")
-    Write-Text (Join-Path $Root "$target\logo-small.svg") (To-Inline $small "PL/Pilot")
+    Write-Text (Join-Path $Root "$target\logo-full.svg") (To-Inline $full)
+    Write-Text (Join-Path $Root "$target\logo-small.svg") (To-Inline $small)
 }
 
-# browser tab: the square logo in the brand colour, lighter when the browser is dark
-$fav = (To-Inline $small "PL/Pilot").Replace(' role="img" aria-label="PL/Pilot" focusable="false"', '')
-$fav = $fav -replace '(<svg\b[^>]*>)', "`$1<style>svg{color:#3335B7}@media (prefers-color-scheme:dark){svg{color:$light}}</style>"
+# browser tab: the colour attribute of <svg> is what currentColor means – blue; the style element makes it lighter in a
+# dark browser (should a policy block that style, the tab keeps the blue)
+$fav = (To-Inline $small).Replace(' role="img" aria-label="PL/Pilot" focusable="false"', " color=`"$blue`"")
+$fav = $fav -replace '(<svg\b[^>]*>)', "`$1<style>@media (prefers-color-scheme:dark){svg{color:$blueDark}}</style>"
 Write-Text (Join-Path $Root "website\static\favicon.svg") $fav
 
 # PL/SQL Developer button: 21 x 21 raster, the IDE's icon colour (recoloured in dark themes like its own icons); no clip
-# path (simple SVG for the IDE's renderer: the wings then end at the square instead of the circle - the same at this size)
-$ide = $small.Replace($brand, $ideColor) -replace 'width="100%" height="100%"', 'width="21px" height="21px"'
+# path (the wings then end at the square instead of the circle - the same at this size)
+$ide = $small.Replace($original, $ideColor) -replace 'width="100%" height="100%"', 'width="21px" height="21px"'
 $ide = $ide -replace '(?s)<clipPath id="_clip1">.*?</clipPath>', '' -replace ' clip-path="url\(#_clip1\)"', ''
 Write-Text (Join-Path $Root "src\Shim\plpilot-toolbar.svg") $ide
 
@@ -69,9 +105,8 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ("plpilot-logo-" + [Guid]::NewGuid(
 New-Item -ItemType Directory -Force $work | Out-Null
 try {
     $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
-    foreach ($variant in @(@{ Name = "plpilot.ico"; Color = "#3335B7" }, @{ Name = "plpilot-dark.ico"; Color = $light })) {
-        $svgFile = Join-Path $work "logo.svg"
-        [IO.File]::WriteAllText($svgFile, $small.Replace($brand, $variant.Color), $utf8)
+    foreach ($variant in @(@{ Name = "plpilot.ico"; Color = $blue }, @{ Name = "plpilot-dark.ico"; Color = $blueDark })) {
+        [IO.File]::WriteAllText((Join-Path $work "logo.svg"), $small.Replace($original, $variant.Color), $utf8)
         $pngs = @()
         foreach ($n in $sizes) {
             # one render per size: Chromium rasterizes the vector at that size (crisper than scaling a large bitmap down)
@@ -95,6 +130,7 @@ try {
                 $pngs += , @($n, $ms.ToArray())
             }
             finally { $img.Dispose() }
+            Remove-Item $shot
         }
         # ICO: header, one 16-byte entry per image, then the PNG data (Windows Vista and later read PNG entries)
         $out = New-Object IO.MemoryStream

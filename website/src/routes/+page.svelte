@@ -244,7 +244,7 @@
 			class="mx-auto grid grid-cols-1 max-w-6xl items-start gap-14 px-4 pt-16 pb-20 sm:px-6 sm:pt-24 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-16"
 		>
 			<div class="lg:pt-6">
-				<Logo variant="full" class="mb-8 h-14 sm:h-16" decorative={false} />
+				<Logo variant="full" class="mb-8 h-20 sm:h-24" decorative={false} />
 				<p
 					class="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-sm text-brand-800 dark:border-brand-800 dark:bg-brand-950 dark:text-brand-200"
 				>
