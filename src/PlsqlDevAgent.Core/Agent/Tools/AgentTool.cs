@@ -159,6 +159,12 @@ namespace PlsqlDevAgent.Agent.Tools
         public CancellationToken Cancellation;
         public Func<ApprovalRequest, Task<ApprovalResult>> RequestApproval;
 
+        /// <summary>
+        /// Shows a change that runs without asking (true: because of a setting "Auto Approve …"), so the user still sees
+        /// what each step changes; null: not shown (helper agents, self-tests).
+        /// </summary>
+        public Action<ApprovalRequest, bool> ShowApprovedAutomatically;
+
         /// <summary>Timeout of the current tool call in seconds (<see cref="ToolTimeouts"/>); 0: none.</summary>
         public int TimeoutSeconds;
 
@@ -423,11 +429,23 @@ namespace PlsqlDevAgent.Agent.Tools
             copy.SetTasks = null;
             copy.RunSubtask = null;
             copy.AskUser = null;
+            copy.ShowApprovedAutomatically = null;
             copy.IsHelper = true;
             return copy;
         }
 
         public Task<ApprovalResult> ApproveAsync(ApprovalRequest request) => RequestApproval(request);
+
+        /// <summary>
+        /// Asks the user, or, when a setting approves this kind of change without asking (<paramref name="bySetting"/>),
+        /// only shows it (diff or statement, no buttons) and goes on.
+        /// </summary>
+        public Task<ApprovalResult> ApproveAsync(ApprovalRequest request, bool bySetting)
+        {
+            if (!bySetting) return RequestApproval(request);
+            ShowApprovedAutomatically?.Invoke(request, true);
+            return Task.FromResult(ApprovalResult.Yes());
+        }
     }
 
     public sealed class ApprovalRequest

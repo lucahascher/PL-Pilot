@@ -27,7 +27,7 @@ body.dark {
   --hover: rgba(90, 93, 94, .31); --list-hover: #2a2d2e; --list-active: #04395e; --list-active-fg: #ffffff;
   --request: #262626; --code: #1f1f1f; --inline-code: rgba(255, 255, 255, .1);
   --add: rgba(156, 204, 44, .2); --del: rgba(255, 0, 0, .2); --hunk: #4fc1ff;
-  --error: #f85149; --error-bg: #5a1d1d; --warning: #cca700; --success: #89d185; --badge: #0078d4; --logo: #4daafc;
+  --error: #f85149; --error-bg: #5a1d1d; --warning: #cca700; --success: #89d185; --badge: #0078d4; /* --logo stays #005fb8, as on the website (the user's choice) */
   --kw: #569cd6; --str: #ce9178; --com: #6a9955; --num: #b5cea8;
   --scroll: rgba(121, 121, 121, .4); --scroll-hover: rgba(100, 100, 100, .7); --shadow: rgba(0, 0, 0, .36);
 }
@@ -59,6 +59,9 @@ input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(-
 
 /* ---- view title bar ---- */
 header { display: flex; align-items: center; gap: 2px; height: 35px; padding: 0 8px 0 16px; flex: none; }
+/* the buttons on top a bit larger than VS Code's (the user found them small): 18 px icons, 26 px buttons */
+header button.icon { padding: 4px; }
+header button.icon .ic { width: 18px; height: 18px; }
 header .title { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; margin-right: 8px; }
 header .ctx { flex: 1; min-width: 0; color: var(--desc); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .guard { font-size: 11px; border-radius: 2px; padding: 1px 6px; margin-right: 2px; white-space: nowrap; gap: 3px; line-height: 16px; }
@@ -144,6 +147,10 @@ details.compacted .content { color: var(--fg); margin: 6px 0 0 20px; font-size: 
 .tool.ok .status { color: var(--success); } .tool.err .status { color: var(--error); }
 .tool .tname { font-family: Consolas, "Courier New", monospace; font-size: 12px; }
 .tool .tsum { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; font-size: 12px; }
+/* a step that runs for a while can be skipped: only that tool call ends, the agent goes on */
+.tool .tskip { display: none; flex: none; font-size: 11px; padding: 0 8px; margin-left: 6px; line-height: 18px; }
+.tool.running.slow .tskip { display: inline-flex; }
+.tool.skipped .status { color: var(--desc); }
 .tool .tbody { margin: 4px 0 6px 20px; border: 1px solid var(--border); border-radius: 4px; background: var(--code); overflow: hidden; }
 .tool .tbody .label { font-size: 11px; color: var(--desc); padding: 4px 10px 0; text-transform: uppercase; letter-spacing: .04em; }
 .tool .tbody pre { max-height: 300px; overflow: auto; font-size: 12px; color: var(--fg); }
@@ -172,6 +179,9 @@ details.compacted .content { color: var(--fg); margin: 6px 0 0 20px; font-size: 
 .approval.question .aactions button[data-i]::before { content: counter(qopt) "."; color: var(--desc); flex: none; min-width: 1.4em; }
 .approval.question .aactions input { flex: none; width: 100%; min-width: 0; box-sizing: border-box; margin-top: 2px; }
 .approval.done { background: transparent; }
+/* a change allowed without asking: a few lines of it stay visible (scrolls), like a decided card */
+.approval.auto pre { max-height: 200px; }
+.approval.auto .ahead { font-weight: normal; }
 .approval .verdict { padding: 6px 12px; display: flex; gap: 6px; align-items: center; color: var(--desc); }
 .approval .verdict.ok .ic { color: var(--success); } .approval .verdict.bad .ic { color: var(--error); }
 /* the lines sit in a box as wide as the longest line (at least the visible width): the red and green backgrounds then
@@ -345,7 +355,6 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 .settings-body h4 { margin: 18px 0 4px; font-size: 13px; font-weight: 600; color: var(--fg-strong); }
 .setting { padding: 8px 0 10px; }
 .setting .s-title { font-weight: 600; color: var(--fg-strong); }
-.setting .s-cat { font-weight: 400; color: var(--desc); }
 .setting .s-desc { color: var(--desc); margin: 2px 0 6px; font-size: 12px; }
 .setting input:not([type=checkbox]), .setting textarea, .setting select { width: 100%; max-width: 520px; }
 .setting.check label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; margin-top: 4px; }
@@ -367,6 +376,9 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 .mcp-status.ok { color: var(--success); }
 .mcp-status.bad { color: var(--error); }
 .mcp-tools { margin-top: 4px; font-size: 12px; }
+/* the tool list folds away behind an arrow (servers can offer dozens of tools); the summary counts the modes */
+.mcp-tools > details > summary { color: var(--link); padding: 2px 0; }
+.mcp-tools .tlist { margin-top: 2px; }
 .mcp-tools .trow { display: flex; gap: 8px; align-items: center; padding: 3px 0; border-top: 1px solid var(--border); }
 .mcp-tools .tn { flex: 1; min-width: 0; }
 .mcp-tools .tn b { font-family: var(--mono, Consolas, monospace); font-weight: 600; }
@@ -402,9 +414,53 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 .settings-foot { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--border); flex: none; }
 .settings-foot .spacer { flex: 1; }
 .small { font-size: 12px; color: var(--desc); }
-.settings-toc { display: flex; flex-wrap: wrap; gap: 2px 4px; padding: 6px 12px; border-bottom: 1px solid var(--border); flex: none; }
-.settings-toc a { font-size: 12px; color: var(--fg); padding: 1px 6px; border-radius: 3px; }
-.settings-toc a:hover { background: var(--list-hover); text-decoration: none; }
+/* ---- settings: an overview of the sections, one section at a time, search across all of them ---- */
+.settings-head button.icon { flex: none; }
+#btnSettingsBack .ic { transform: rotate(180deg); }
+.settings-search { padding: 8px 16px; border-bottom: 1px solid var(--border); flex: none; }
+.settings-search input { width: 100%; max-width: 520px; box-sizing: border-box; }
+#settingsHome { display: none; padding: 6px 0; }
+#settings:not(.searching):not(.in-section) #settingsHome { display: block; }
+.s-home-row { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; background: transparent; color: var(--fg); border: none;
+  border-bottom: 1px solid var(--border); border-radius: 0; padding: 9px 4px; font: inherit; cursor: pointer; }
+.s-home-row:hover, .s-home-row:focus-visible { background: var(--list-hover); }
+.s-home-row .s-home-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.s-home-row .s-home-title { font-weight: 600; color: var(--fg-strong); }
+.s-home-row .s-home-sum { font-size: 12px; color: var(--desc); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s-home-row .ic { color: var(--desc); flex: none; }
+.s-section { display: none; }
+#settings.in-section .s-section.current, #settings.searching .s-section:not(.nohit) { display: block; }
+.s-section > h4 { display: none; }
+#settings.searching .s-section > h4 { display: block; cursor: pointer; border-bottom: 1px solid var(--border); padding-bottom: 3px; }
+#settings.searching .s-section > h4:hover { color: var(--link); }
+#settings.searching .s-section .setting:not(.hit), #settings.searching .s-section h5, #settings.searching .s-group-desc { display: none; }
+.s-section h5 { margin: 14px 0 0; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--desc); }
+.s-group-desc { margin: 2px 0 0; color: var(--desc); font-size: 12px; }
+/* the less used settings of a section fold away; the summary counts the changed ones inside */
+details.s-adv { margin-top: 10px; border-top: 1px solid var(--border); }
+details.s-adv > summary { padding: 8px 0 4px; color: var(--link); cursor: pointer; list-style: none; display: flex; align-items: center; gap: 4px; }
+details.s-adv > summary::-webkit-details-marker { display: none; }
+details.s-adv > summary .ic { transition: transform .1s; }
+details.s-adv[open] > summary .ic { transform: rotate(90deg); }
+details.s-adv .adv-count { color: var(--desc); }
+/* the longer explanation of a setting: behind "More" */
+.setting .s-more { display: none; color: var(--desc); font-size: 12px; margin: 0 0 6px; max-width: 560px; }
+.setting .s-more p { margin: 0 0 4px; }
+.setting.check .s-more { margin-left: 21px; }
+.setting.more-open .s-more, .setting.more-search .s-more { display: block; }
+.s-more-link { margin-left: 4px; white-space: nowrap; }
+.s-more-link .m-less, .setting.more-open .s-more-link .m-more { display: none; }
+.setting.more-open .s-more-link .m-less { display: inline; }
+/* a setting that differs from its default (the built-in one, or the team's settings.json): a bar and "Reset" */
+.setting { position: relative; }
+.setting.changed::before { content: ''; position: absolute; left: -9px; top: 9px; bottom: 11px; width: 2px; border-radius: 1px; background: var(--focus); }
+.setting .s-title { display: flex; gap: 8px; align-items: baseline; }
+.setting .s-reset { display: none; font-weight: 400; font-size: 12px; }
+.setting.changed .s-reset { display: inline; }
+/* a setting that only matters while the one above it is on */
+.setting.sub { margin-left: 22px; }
+.setting.sub.off > :not(.s-title) { opacity: .55; }
+.setting.sub.off .s-title { color: var(--desc); }
 #about { align-items: center; justify-content: center; background: rgba(0, 0, 0, .35); z-index: 12; padding: 16px; }
 .about-card { background: var(--widget); border: 1px solid var(--widget-border); border-radius: 8px; box-shadow: 0 0 8px 2px var(--shadow);
   padding: 24px 28px 18px; text-align: center; max-width: 340px; width: 100%; }
@@ -442,7 +498,7 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
   <div id="queue" class="queue"></div>
   <div class="inputbox">
     <div class="winrow" id="winRow"><button class="winchip" id="winChip"></button><button class="winchip sel hidden" id="selChip"></button><button class="winchip target hidden" id="targetChip"></button></div>
-    <textarea id="input" rows="1" placeholder="Ask PL/Pilot, / for commands, @ to attach"></textarea>
+    <textarea id="input" rows="1" placeholder="Ask PL/Pilot – / for commands and skills, @ to attach"></textarea>
     <div class="inputbar">
       <button class="mode" id="btnMode" title="Agent: works on the task and makes changes (with your approval). Plan: only investigates and proposes a plan."></button>
       <button class="icon" id="btnAt" title="Attach an object or file (@)"><span class="glyph">@</span></button>
@@ -465,121 +521,182 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 </div>
 
 <div id="settings" class="overlay">
-  <div class="settings-head"><h3>Settings</h3><button class="icon" id="btnCloseSettings" title="Close (Esc)"></button></div>
-  <div class="settings-toc" id="settingsToc"></div>
+  <div class="settings-head"><button class="icon" id="btnSettingsBack" title="All settings"></button><h3 id="settingsTitle">Settings</h3><button class="icon" id="btnCloseSettings" title="Close (Esc)"></button></div>
+  <div class="settings-search"><input id="settingsSearch" placeholder="Search settings" autocomplete="off"></div>
   <div class="settings-body" id="settingsBody">
-    <h4>LLM Server</h4>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Base URL</div><div class="s-desc">OpenAI compatible endpoint, e.g. http://llm-server:8000/v1</div><input id="BaseUrl" placeholder="http://server:8000/v1"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>API Key</div><div class="s-desc">Optional. Stored encrypted for your Windows user.</div><input id="ApiKey" type="password"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Model</div><div class="s-desc">Use Test to check the connection and list the available models.</div>
-      <div class="row"><input id="Model" list="models"><button id="btnTest">Test</button></div><div id="testResult"></div></div>
-    <datalist id="models"></datalist>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Temperature</div><input id="Temperature" type="number" step="0.1" min="0" max="2"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Max Tokens</div><div class="s-desc">Maximum length of one answer of the model, in tokens – its thinking counts too. When long thinking reaches it, the answer is cut off and the agent continues automatically. Raise it if your server allows (e.g. 16,000–32,000); 0 = not sent, the server decides.</div><input id="MaxTokens" type="number" min="0"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Context Window</div><div class="s-desc">Context size of the model in tokens (token meter and automatic compaction).</div><input id="ContextWindowTokens" type="number" min="4096"><div id="ctxDetect" class="s-desc"></div></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Server: </span>Detect Context Window</div><label><input type="checkbox" id="DetectContextWindow"><span class="s-desc">Ask the server for the context size of the model (on Test, when the model changes and after its first answer) and set Context Window to it.</span></label></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Compact At</div><div class="s-desc">Summarize older messages when the conversation uses this percentage of the context window (0 = never).</div><input id="CompactAtPercent" type="number" min="0" max="95"></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Server: </span>Limits Follow Context Window</div><label><input type="checkbox" id="ScaleWithContextWindow"><span class="s-desc">Larger context windows allow larger tool results, a longer conversation before old results are shortened, and larger object dossiers. The values below are then the minimum.</span></label></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Max Tool Result (characters)</div><div class="s-desc">Longer results of one tool call are cut.</div><input id="MaxToolOutputChars" type="number" min="2000"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Conversation Budget (characters)</div><div class="s-desc">Above this size older tool results are shortened.</div><input id="ContextBudgetChars" type="number" min="20000"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Object Dossier (characters)</div><div class="s-desc">Maximum size of one object dossier (explore_objects, @mentions). 0 = automatic from the context window.</div><input id="ExploreMaxChars" type="number" min="0"><div id="limitsInfo" class="s-desc"></div></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Timeout</div><div class="s-desc">Request timeout in seconds.</div><input id="RequestTimeoutSeconds" type="number" min="30"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Extra Request JSON</div><div class="s-desc">Merged into every request, e.g. {"top_p": 0.95}.</div><textarea id="ExtraBodyJson" rows="2"></textarea></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Server: </span>Use System Proxy</div><label><input type="checkbox" id="UseSystemProxy"><span class="s-desc">Use the Windows proxy settings.</span></label></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Server: </span>Trusted Certificates</div><div class="s-desc">Only needed if the server's HTTPS certificate is not trusted by Windows (the connection test then shows the thumbprints): SHA-1 or SHA-256 thumbprint of the server certificate or of the CA that issued it; several separated by ;.</div><input id="TrustedCertificates" placeholder="e.g. 2F 22 38 FD EA CF 10 FB …"></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Server: </span>Request Usage</div><label><input type="checkbox" id="RequestUsage"><span class="s-desc">Ask the server for token usage (stream_options.include_usage).</span></label></div>
+    <!-- the overview: one line per section with what is set there (filled by renderSettingsHome) -->
+    <div id="settingsHome"></div>
+    <div id="settingsNoHit" class="small" style="display:none">No settings found.</div>
 
-    <h4>Instructions &amp; Rules</h4>
-    <div class="setting"><div class="s-title"><span class="s-cat">Instructions: </span>System Prompt</div>
-      <div class="s-desc">The agent's base instructions: role, way of working, answer style. The rules for tools, modes and the task list are always added.</div>
-      <div class="row" style="align-items:center"><span id="promptState" class="small" style="flex:1"></span><button id="btnEditPrompt">Edit…</button><button id="btnResetPrompt">Reset to Default</button></div></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Instructions: </span>Company Rules</div>
-      <div class="s-desc">Markdown file or folder with your company rules and coding / naming conventions, e.g. on a network share so the whole team uses the same rules (%VARIABLES% allowed). Files in the plug-in's rules folder are always loaded as well.</div>
-      <label class="inline-check"><input type="checkbox" id="CompanyRulesEnabled"><span>Use company rules</span></label>
-      <div class="row"><input id="CompanyRulesPath" placeholder="\\fileserver\dev\plsql-agent\company-rules.md"><button id="btnBrowseRules" title="Choose a file">…</button><button id="btnEditRules" title="Edit the rules file (creates it from a template if it does not exist)">Edit…</button></div>
-      <div id="rulesInfo" class="small" style="white-space:pre-wrap;margin-top:6px"></div></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Instructions: </span>Skills</div>
-      <div class="s-desc">Instructions for particular kinds of tasks, e.g. a release script or a review against your checklist: a folder with a SKILL.md (name and description at the top, then the instructions; further files may sit next to it). The agent only sees the names and descriptions and loads a skill when a request matches it; you can also start one with /name. Skills are read from the plug-in's skills folder, your personal skills folder, the folders and web addresses entered here (separated by ;) and .plsqlagent\skills in the project folder.</div>
-      <label class="inline-check"><input type="checkbox" id="SkillsEnabled"><span>Use skills</span></label>
-      <div class="row"><input id="SkillsPath" placeholder="\\fileserver\dev\plsql-agent\skills; https://intranet/plpilot/skills.zip"><button id="btnBrowseSkills" title="Choose a folder">…</button><button id="btnNewSkill" title="Create a skill from a template">New Skill…</button></div>
-      <div class="s-desc">A folder, e.g. on a network share, or the address of skills on an internal web server: a zip file with skill folders, an index skills.json listing the files ({"files": ["release-script/SKILL.md", …]}, relative to the index) or a single SKILL.md. Skills from a web server are kept as a local copy, refreshed every 15 minutes and each time this page opens; if the server cannot be reached, the last copy is used.</div>
-      <label class="inline-check"><input type="checkbox" id="SkillsWindowsLogin"><span>Send Windows login to skill servers (only for servers that require Windows authentication)</span></label>
-      <div id="skillsList"></div>
-      <div id="skillsInfo" class="small" style="white-space:pre-wrap;margin-top:6px"></div></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Instructions: </span>Personal Instructions</div><div class="s-desc">Your own additions, e.g. preferred answer language. Project rules belong into AGENTS.md in the project folder.</div><textarea id="ExtraInstructions" rows="3"></textarea></div>
-    <div class="setting"><button id="btnPreviewPrompt">Preview Effective System Prompt</button></div>
+    <section class="s-section" id="sec-model">
+      <h4>Model</h4>
+      <div class="setting"><div class="s-title">Base URL</div><div class="s-desc">OpenAI compatible endpoint, e.g. http://llm-server:8000/v1</div><input id="BaseUrl" placeholder="http://server:8000/v1"></div>
+      <div class="setting"><div class="s-title">API Key</div><div class="s-desc">Optional. Stored encrypted for your Windows user.</div><input id="ApiKey" type="password"></div>
+      <div class="setting"><div class="s-title">Model</div><div class="s-desc">Use Test to check the connection and list the available models.</div>
+        <div class="row"><input id="Model" list="models"><button id="btnTest">Test</button></div><div id="testResult"></div></div>
+      <datalist id="models"></datalist>
+      <details class="s-adv"><summary><span>Advanced</span><span class="adv-count"></span></summary>
+        <h5>Answers</h5>
+        <div class="setting"><div class="s-title">Temperature</div><input id="Temperature" type="number" step="0.1" min="0" max="2"></div>
+        <div class="setting"><div class="s-title">Max Tokens</div><div class="s-desc">Maximum length of one answer of the model, in tokens – its thinking counts too.</div>
+          <div class="s-more">When long thinking reaches it, the answer is cut off and the agent continues automatically. Raise it if your server allows (e.g. 16,000–32,000); 0 = not sent, the server decides.</div><input id="MaxTokens" type="number" min="0"></div>
+        <div class="setting"><div class="s-title">Timeout</div><div class="s-desc">Request timeout in seconds.</div><input id="RequestTimeoutSeconds" type="number" min="30"></div>
+        <div class="setting"><div class="s-title">Extra Request JSON</div><div class="s-desc">Merged into every request, e.g. {"top_p": 0.95}.</div><textarea id="ExtraBodyJson" rows="2"></textarea></div>
+        <div class="setting check"><div class="s-title">Request Usage</div><label><input type="checkbox" id="RequestUsage"><span class="s-desc">Ask the server for token usage (stream_options.include_usage).</span></label></div>
+        <h5>Context</h5>
+        <div class="setting"><div class="s-title">Context Window</div><div class="s-desc">Context size of the model in tokens (token meter and automatic compaction).</div><input id="ContextWindowTokens" type="number" min="4096"><div id="ctxDetect" class="s-desc"></div></div>
+        <div class="setting check"><div class="s-title">Detect Context Window</div><label><input type="checkbox" id="DetectContextWindow"><span class="s-desc">Ask the server for the context size of the model (on Test, when the model changes and after its first answer) and set Context Window to it.</span></label></div>
+        <div class="setting"><div class="s-title">Compact At</div><div class="s-desc">Summarize older messages when the conversation uses this percentage of the context window (0 = never).</div><input id="CompactAtPercent" type="number" min="0" max="95"></div>
+        <div class="setting check"><div class="s-title">Limits Follow Context Window</div><label><input type="checkbox" id="ScaleWithContextWindow"><span class="s-desc">Larger context windows allow larger tool results, a longer conversation before old results are shortened, and larger object dossiers. The values below are then the minimum.</span></label></div>
+        <div class="setting"><div class="s-title">Max Tool Result (characters)</div><div class="s-desc">Longer results of one tool call are cut.</div><input id="MaxToolOutputChars" type="number" min="2000"></div>
+        <div class="setting"><div class="s-title">Conversation Budget (characters)</div><div class="s-desc">Above this size older tool results are shortened.</div><input id="ContextBudgetChars" type="number" min="20000"></div>
+        <div class="setting"><div class="s-title">Object Dossier (characters)</div><div class="s-desc">Maximum size of one object dossier (explore_objects, @mentions). 0 = automatic from the context window.</div><input id="ExploreMaxChars" type="number" min="0"><div id="limitsInfo" class="s-desc"></div></div>
+        <h5>Network</h5>
+        <div class="setting check"><div class="s-title">Use System Proxy</div><label><input type="checkbox" id="UseSystemProxy"><span class="s-desc">Use the Windows proxy settings.</span></label></div>
+        <div class="setting"><div class="s-title">Trusted Certificates</div><div class="s-desc">Only needed if the server's HTTPS certificate is not trusted by Windows (the connection test then shows the thumbprints).</div>
+          <div class="s-more">SHA-1 or SHA-256 thumbprint of the server certificate or of the CA that issued it; several separated by ;.</div><input id="TrustedCertificates" placeholder="e.g. 2F 22 38 FD EA CF 10 FB …"></div>
+      </details>
+    </section>
 
-    <h4>Agent</h4>
-    <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Project Folder</div><div class="s-desc">Optional. Enables the file tools, AGENTS.md and .plsqlagent/commands.</div>
-      <div class="row"><input id="WorkspaceDir"><button id="btnBrowse">Browse…</button></div></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Custom Commands</div><div class="s-desc">One per line: /name = prompt. $ARGUMENTS is replaced by the text after the command.</div><textarea id="CustomCommands" rows="3" placeholder="/audit = Check $ARGUMENTS for missing audit columns"></textarea></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Max Steps</div><div class="s-desc">Maximum number of model turns per round.</div><input id="MaxSteps" type="number" min="1"></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Agent: </span>Auto Continue</div><label><input type="checkbox" id="AutoContinue"><span class="s-desc">Let the agent continue on its own when it stops with open tasks, reaches the step limit or its answer is cut off.</span></label></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Max Auto Continues</div><div class="s-desc">How often per request the agent may be continued automatically.</div><input id="MaxAutoContinues" type="number" min="0"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Sub-task Max Steps</div><div class="s-desc">Model turns a helper agent (run_subtask) may use for its research.</div><input id="SubtaskMaxSteps" type="number" min="1"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Sub-task Model</div><div class="s-desc">Model for helper agents (run_subtask), e.g. a smaller, faster model of your server. Empty = the main model.</div><input id="SubtaskModel" list="models"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Max Query Rows</div><input id="MaxQueryRows" type="number" min="1"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Confirm Slow Queries (s)</div><div class="s-desc">Before a query of the agent runs, Oracle estimates its runtime (the query is not executed for that). At or above this many seconds you are asked first, because a running statement cannot be stopped. 0 = never ask.</div><input id="ConfirmSlowQuerySeconds" type="number" min="0"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Tool Timeout (s)</div><div class="s-desc">How long the agent waits for one tool call – a query, a statement, a compile, a search, a helper – when it does not choose a timeout itself. For calls that can take long it sets one per call from the runtime it expects. Waiting for your approval does not count. After a timeout the agent stops waiting; a database statement keeps running in the agent's session until Oracle finishes it (a plug-in cannot interrupt it).</div><input id="ToolTimeoutSeconds" type="number" min="10"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Agent: </span>Longest Tool Timeout (s)</div><div class="s-desc">The longest timeout the agent may choose for one tool call.</div><input id="MaxToolTimeoutSeconds" type="number" min="10"></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Agent: </span>Compiler Warnings</div><label><input type="checkbox" id="CompilerWarnings"><span class="s-desc">When the agent compiles PL/SQL, the Oracle compiler warnings (PLSQL_WARNINGS) are turned on and reported to it. The unit keeps this setting; warnings your settings treat as errors stay errors.</span></label></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Agent: </span>Suggest Objects After @</div><label><input type="checkbox" id="MentionSuggestions"><span class="s-desc">Typing @ in the input box looks up matching database objects (two small queries each time you pause typing). Off: no database queries while you type; @NAME still attaches the object when you send the message.</span></label></div>
+    <section class="s-section" id="sec-approvals">
+      <h4>Approvals &amp; Safety</h4>
+      <h5>Allow Without Asking</h5>
+      <div class="s-group-desc s-desc">Normally every change waits for your approval. What you allow here runs at once – the chat still shows each change with its diff.</div>
+      <div class="setting check"><div class="s-title">Auto Approve Editor Edits</div><label><input type="checkbox" id="AutoApproveEditorEdits"><span class="s-desc">Apply editor edits without asking.</span></label></div>
+      <div class="setting check"><div class="s-title">Auto Approve SQL</div><label><input type="checkbox" id="AutoApproveSql"><span class="s-desc">Execute SQL and compile without asking. DROP, DELETE and TRUNCATE always ask.</span></label></div>
+      <div class="setting check"><div class="s-title">Auto Approve File Writes</div><label><input type="checkbox" id="AutoApproveFileWrites"><span class="s-desc">Write files without asking.</span></label></div>
+      <h5>Protection</h5>
+      <div class="setting"><div class="s-title">Protected Connections</div><div class="s-desc">The agent is read-only on connections matching these patterns (user@database or database, wildcards * and ?, separated by ;). Can be unlocked per session in the chat header.</div><input id="ProtectedConnections" placeholder="*PROD*;*PRD*"></div>
+      <div class="setting check"><div class="s-title">Read-only Mode</div><label><input type="checkbox" id="ReadOnlyMode"><span class="s-desc">The agent cannot change the editor, the database or files on any connection.</span></label></div>
+      <div class="setting check"><div class="s-title">Backup Before Changes</div><label><input type="checkbox" id="BackupBeforeChanges"><span class="s-desc">Save the database source before the agent replaces or drops a PL/SQL unit or view.</span></label></div>
+    </section>
 
-    <h4>Memory</h4>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Memory: </span>Use Memory</div><label><input type="checkbox" id="MemoryEnabled"><span class="s-desc">The agent remembers what makes your daily work faster – how you work, facts about your environment and techniques it worked out with effort – across all chats on this PC (one memory for all chats and projects). It saves entries itself, merges them when it learns more and removes outdated ones; you can also ask it to remember or forget something. The entries are sent with every request. Off: the memory is neither used nor changed; saved entries are kept until you delete them.</span></label></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Memory: </span>Keep Entries (days)</div><div class="s-desc">Entries that were not saved or updated for this many days are deleted. 0 = keep until deleted.</div><input id="MemoryRetentionDays" type="number" min="0" max="3650"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Memory: </span>Memory Size (characters)</div><div class="s-desc">How much the memory may hold, all entries together (2,000 to 100,000; one entry has at most 800). Up to 8,000 characters (about 2,000 tokens) all entries go with every request. A larger memory goes only as an index, one title per entry: PL/Pilot adds the entries that match your message, and the agent reads others when it needs them. When it is full, the agent merges or removes entries before it saves new ones.</div><input id="MemoryMaxChars" type="number" min="2000" max="100000" step="1000"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Memory: </span>Saved Entries</div>
-      <div id="memoryInfo" class="s-desc"></div>
-      <details id="memoryBox" class="memorybox"><summary id="memorySummary"></summary><div id="memoryList"></div></details>
-      <div class="row" style="align-items:center;margin-top:6px"><button id="btnDeleteMemories">Delete All Memories</button><span id="memoryResult" class="small"></span></div></div>
+    <section class="s-section" id="sec-database">
+      <h4>Database</h4>
+      <div class="setting check"><div class="s-title">Separate Session</div><label><input type="checkbox" id="SeparateSession"><span class="s-desc">Use a separate database session for the agent, so it does not touch your transaction.</span></label></div>
+      <div class="setting check"><div class="s-title">Database Changes in the Main Session</div><label><input type="checkbox" id="AllowChangesInMainSession"><span class="s-desc">Without a session of its own (single session mode, or Separate Session off) the agent does not change the database, because its statements would share your transaction: a DDL statement commits your open changes. Turn on to allow it anyway.</span></label></div>
+      <div class="setting"><div class="s-title">Max Query Rows</div><div class="s-desc">Rows a query of the agent returns at most.</div><input id="MaxQueryRows" type="number" min="1"></div>
+      <div class="setting"><div class="s-title">Confirm Slow Queries (s)</div><div class="s-desc">Ask before a query that Oracle estimates to run this many seconds or longer. 0 = never ask.</div>
+        <div class="s-more">Before a query of the agent runs, Oracle estimates its runtime (the query is not executed for that). You are asked because a running statement cannot be stopped.</div><input id="ConfirmSlowQuerySeconds" type="number" min="0"></div>
+      <div class="setting check"><div class="s-title">Compiler Warnings</div><label><input type="checkbox" id="CompilerWarnings"><span class="s-desc">When the agent compiles PL/SQL, the Oracle compiler warnings (PLSQL_WARNINGS) are turned on and reported to it.</span></label>
+        <div class="s-more">The unit keeps this setting; warnings your settings treat as errors stay errors.</div></div>
+      <details class="s-adv"><summary><span>Advanced</span><span class="adv-count"></span></summary>
+        <div class="setting check"><div class="s-title">Use DBA Views</div><label><input type="checkbox" id="UseDbaViews"><span class="s-desc">All queries of the agent use the DBA_ dictionary views instead of the ALL_ views.</span></label>
+          <div class="s-more">ALL_TABLES becomes DBA_TABLES, also in the queries the model writes. Needs SELECT_CATALOG_ROLE; without it the ALL_ views are used.</div></div>
+        <div class="setting check"><div class="s-title">No Parallel Execution</div><label><input type="checkbox" id="DisableParallel"><span class="s-desc">The agent's SQL runs serially, so it does not take parallel execution servers (CPU cores) of the database.</span></label>
+          <div class="s-more">Its own session gets ALTER SESSION DISABLE PARALLEL QUERY / DML / DDL, every query and DML statement a NO_PARALLEL hint, and PARALLEL hints are removed.</div></div>
+      </details>
+    </section>
 
-    <h4>External Tools (MCP)</h4>
-    <div class="setting"><div class="s-title"><span class="s-cat">MCP: </span>Team Configuration</div>
-      <div class="s-desc">An mcp.json file, or a folder containing one, with the MCP servers of your team, e.g. on a network share (%VARIABLES% allowed). An mcp.json next to the plug-in is always loaded as well. Team servers are listed below: you can switch them off, add your own headers (e.g. your token) and change the mode of every tool.</div>
-      <div class="row"><input id="McpConfigPath" placeholder="\\fileserver\dev\plsql-agent\mcp.json"><button id="btnBrowseMcp" title="Choose a file">…</button></div>
-      <div id="mcpTeamInfo" class="small" style="white-space:pre-wrap;margin-top:6px"></div></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">MCP: </span>Servers</div>
-      <div class="s-desc">MCP servers give the agent access to other systems, e.g. your ticket system or version control. The server must be reachable over HTTP (Streamable HTTP or HTTP+SSE); the plug-in starts no programs. Read tools run without asking; tools that change data ask you first and are not available in plan mode and on read-only connections.</div>
-      <div id="mcpList"></div>
-      <div class="row"><button id="btnAddMcp">Add MCP Server</button></div>
-      <div id="mcpError" class="small"></div></div>
+    <section class="s-section" id="sec-instructions">
+      <h4>Instructions &amp; Rules</h4>
+      <div class="setting" data-custom="prompt"><div class="s-title">System Prompt</div>
+        <div class="s-desc">The agent's base instructions: role, way of working, answer style. The rules for tools, modes and the task list are always added.</div>
+        <div class="row" style="align-items:center"><span id="promptState" class="small" style="flex:1"></span><button id="btnEditPrompt">Edit…</button><button id="btnResetPrompt">Reset to Default</button></div></div>
+      <div class="setting"><div class="s-title">Company Rules</div>
+        <div class="s-desc">Markdown file or folder with your company rules and coding / naming conventions.</div>
+        <div class="s-more">For example on a network share, so the whole team uses the same rules (%VARIABLES% allowed). Files in the plug-in's rules folder are always loaded as well.</div>
+        <label class="inline-check"><input type="checkbox" id="CompanyRulesEnabled"><span>Use company rules</span></label>
+        <div class="row"><input id="CompanyRulesPath" placeholder="\\fileserver\dev\plsql-agent\company-rules.md"><button id="btnBrowseRules" title="Choose a file">…</button><button id="btnEditRules" title="Edit the rules file (creates it from a template if it does not exist)">Edit…</button></div>
+        <div id="rulesInfo" class="small" style="white-space:pre-wrap;margin-top:6px"></div></div>
+      <div class="setting"><div class="s-title">Skills</div>
+        <div class="s-desc">Instructions for particular kinds of tasks, e.g. a release script or a review against your checklist.</div>
+        <div class="s-more"><p>A skill is a folder with a SKILL.md (name and description at the top, then the instructions; further files may sit next to it). The agent only sees the names and descriptions and loads a skill when a request matches it; you can also start one with /name. Skills are read from the plug-in's skills folder, your personal skills folder, the folders and web addresses entered here (separated by ;) and .plsqlagent\skills in the project folder.</p>
+          <p>A folder, e.g. on a network share, or the address of skills on an internal web server: a zip file with skill folders, an index skills.json listing the files ({"files": ["release-script/SKILL.md", …]}, relative to the index) or a single SKILL.md. Skills from a web server are kept as a local copy, refreshed every 15 minutes and each time this page opens; if the server cannot be reached, the last copy is used.</p></div>
+        <label class="inline-check"><input type="checkbox" id="SkillsEnabled"><span>Use skills</span></label>
+        <div class="row"><input id="SkillsPath" placeholder="\\fileserver\dev\plsql-agent\skills; https://intranet/plpilot/skills.zip"><button id="btnBrowseSkills" title="Choose a folder">…</button><button id="btnNewSkill" title="Create a skill from a template">New Skill…</button></div>
+        <label class="inline-check" style="margin-top:6px"><input type="checkbox" id="SkillsWindowsLogin"><span>Send Windows login to skill servers (only for servers that require Windows authentication)</span></label>
+        <div id="skillsList"></div>
+        <div id="skillsInfo" class="small" style="white-space:pre-wrap;margin-top:6px"></div></div>
+      <div class="setting"><div class="s-title">Personal Instructions</div><div class="s-desc">Your own additions, e.g. preferred answer language. Project rules belong into AGENTS.md in the project folder.</div><textarea id="ExtraInstructions" rows="3"></textarea></div>
+      <div class="setting"><button id="btnPreviewPrompt">Preview Effective System Prompt</button></div>
+    </section>
 
-    <h4>Safety</h4>
-    <div class="setting"><div class="s-title"><span class="s-cat">Safety: </span>Protected Connections</div><div class="s-desc">The agent is read-only on connections matching these patterns (user@database or database, wildcards * and ?, separated by ;). Can be unlocked per session in the chat header.</div><input id="ProtectedConnections" placeholder="*PROD*;*PRD*"></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Backup Before Changes</div><label><input type="checkbox" id="BackupBeforeChanges"><span class="s-desc">Save the database source before the agent replaces or drops a PL/SQL unit or view.</span></label></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Read-only Mode</div><label><input type="checkbox" id="ReadOnlyMode"><span class="s-desc">The agent cannot change the editor, the database or files on any connection.</span></label></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Separate Session</div><label><input type="checkbox" id="SeparateSession"><span class="s-desc">Use a separate database session for the agent, so it does not touch your transaction.</span></label></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Database Changes in the Main Session</div><label><input type="checkbox" id="AllowChangesInMainSession"><span class="s-desc">Without a session of its own (single session mode, or Separate Session off) the agent does not change the database, because its statements would share your transaction: a DDL statement commits your open changes. Turn on to allow it anyway.</span></label></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Use DBA Views</div><label><input type="checkbox" id="UseDbaViews"><span class="s-desc">All queries of the agent use the DBA_ dictionary views instead of the ALL_ views (ALL_TABLES becomes DBA_TABLES, also in the queries the model writes). Needs SELECT_CATALOG_ROLE; without it the ALL_ views are used.</span></label></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>No Parallel Execution</div><label><input type="checkbox" id="DisableParallel"><span class="s-desc">The agent's SQL runs serially, so it does not take parallel execution servers (CPU cores) of the database: its own session gets ALTER SESSION DISABLE PARALLEL QUERY / DML / DDL, every query and DML statement a NO_PARALLEL hint, and PARALLEL hints are removed.</span></label></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Auto Approve Editor Edits</div><label><input type="checkbox" id="AutoApproveEditorEdits"><span class="s-desc">Apply editor edits without asking.</span></label></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Auto Approve SQL</div><label><input type="checkbox" id="AutoApproveSql"><span class="s-desc">Execute SQL and compile without asking. DROP, DELETE and TRUNCATE always ask.</span></label></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Safety: </span>Auto Approve File Writes</div><label><input type="checkbox" id="AutoApproveFileWrites"><span class="s-desc">Write files without asking.</span></label></div>
+    <section class="s-section" id="sec-agent">
+      <h4>Agent</h4>
+      <div class="setting"><div class="s-title">Project Folder</div><div class="s-desc">Optional. Enables the file tools, AGENTS.md and .plsqlagent/commands.</div>
+        <div class="row"><input id="WorkspaceDir"><button id="btnBrowse">Browse…</button></div></div>
+      <div class="setting"><div class="s-title">Custom Commands</div><div class="s-desc">One per line: /name = prompt. $ARGUMENTS is replaced by the text after the command.</div><textarea id="CustomCommands" rows="3" placeholder="/audit = Check $ARGUMENTS for missing audit columns"></textarea></div>
+      <div class="setting check"><div class="s-title">Auto Continue</div><label><input type="checkbox" id="AutoContinue"><span class="s-desc">Let the agent continue on its own when it stops with open tasks, reaches the step limit or its answer is cut off.</span></label></div>
+      <div class="setting check"><div class="s-title">Suggest Objects After @</div><label><input type="checkbox" id="MentionSuggestions"><span class="s-desc">Typing @ in the input box looks up matching database objects (two small queries each time you pause typing).</span></label>
+        <div class="s-more">Off: no database queries while you type; @NAME still attaches the object when you send the message.</div></div>
+      <details class="s-adv"><summary><span>Advanced</span><span class="adv-count"></span></summary>
+        <div class="setting check"><div class="s-title">Limit Automatic Continuations</div><label><input type="checkbox" id="LimitAutoContinues"><span class="s-desc">Stop continuing automatically after the number below per request. Off: the agent goes on as long as it makes progress – you can stop it at any time.</span></label></div>
+        <div class="setting sub" data-parent="LimitAutoContinues"><div class="s-title">Max Auto Continues</div><div class="s-desc">How often per request the agent may be continued automatically.</div><input id="MaxAutoContinues" type="number" min="0"></div>
+        <div class="setting"><div class="s-title">Max Steps</div><div class="s-desc">Maximum number of model turns per round.</div><input id="MaxSteps" type="number" min="1"></div>
+        <div class="setting"><div class="s-title">Sub-task Max Steps</div><div class="s-desc">Model turns a helper agent (run_subtask) may use for its research.</div><input id="SubtaskMaxSteps" type="number" min="1"></div>
+        <div class="setting"><div class="s-title">Sub-task Model</div><div class="s-desc">Model for helper agents (run_subtask), e.g. a smaller, faster model of your server. Empty = the main model.</div><input id="SubtaskModel" list="models"></div>
+        <div class="setting"><div class="s-title">Tool Timeout (s)</div><div class="s-desc">How long the agent waits for one tool call – a query, a statement, a compile, a search, a helper – when it does not choose a timeout itself.</div>
+          <div class="s-more">For calls that can take long it sets one per call from the runtime it expects. Waiting for your approval does not count. After a timeout the agent stops waiting; a database statement keeps running in the agent's session until Oracle finishes it (a plug-in cannot interrupt it).</div><input id="ToolTimeoutSeconds" type="number" min="10"></div>
+        <div class="setting"><div class="s-title">Longest Tool Timeout (s)</div><div class="s-desc">The longest timeout the agent may choose for one tool call.</div><input id="MaxToolTimeoutSeconds" type="number" min="10"></div>
+      </details>
+    </section>
 
-    <h4>Local Data</h4>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Local data: </span>Save Chat History</div><label><input type="checkbox" id="SaveChatHistory"><span class="s-desc">Chats and the prompt history (↑) are saved on this PC so you can reopen them. Off: nothing is saved; already saved chats and the prompt history are deleted when you save the settings.</span></label></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Local data: </span>Saved Content</div><div class="s-desc">What a saved chat contains. Without tool results: query results, file and object contents and attachments are left out (the agent's answers are kept as written and may quote data).</div>
-      <select id="ChatHistoryContent"><option value="noResults">Without tool results (recommended)</option><option value="full">Full conversation</option></select></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Local data: </span>Keep Chats (days)</div><div class="s-desc">Saved chats and prompt history entries older than this are deleted. 0 = keep until deleted manually.</div><input id="ChatRetentionDays" type="number" min="0" max="3650"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Local data: </span>Keep Backups (days)</div><div class="s-desc">Source backups (Restore previous) older than this are deleted. 0 = keep.</div><input id="BackupRetentionDays" type="number" min="0" max="3650"></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Local data: </span>Keep Log (days)</div><div class="s-desc">Log entries older than this are deleted (the log contains SQL statements of the agent). 0 = keep; the log is limited to 2 × 2 MB.</div><input id="LogRetentionDays" type="number" min="0" max="3650"></div>
-    <div class="setting"><div class="row" style="align-items:center"><button id="btnDeleteHistory">Delete Saved Chats Now</button><span id="historyResult" class="small"></span></div></div>
+    <section class="s-section" id="sec-memory">
+      <h4>Memory</h4>
+      <div class="setting check"><div class="s-title">Use Memory</div><label><input type="checkbox" id="MemoryEnabled"><span class="s-desc">The agent remembers what makes your daily work faster – how you work, facts about your environment and techniques it worked out with effort – across all chats on this PC.</span></label>
+        <div class="s-more">One memory for all chats and projects. It saves entries itself, merges them when it learns more and removes outdated ones; you can also ask it to remember or forget something. The entries are sent with every request. Off: the memory is neither used nor changed; saved entries are kept until you delete them.</div></div>
+      <div class="setting"><div class="s-title">Saved Entries</div>
+        <div id="memoryInfo" class="s-desc"></div>
+        <details id="memoryBox" class="memorybox"><summary id="memorySummary"></summary><div id="memoryList"></div></details>
+        <div class="row" style="align-items:center;margin-top:6px"><button id="btnDeleteMemories">Delete All Memories</button><span id="memoryResult" class="small"></span></div></div>
+      <details class="s-adv"><summary><span>Advanced</span><span class="adv-count"></span></summary>
+        <div class="setting"><div class="s-title">Keep Entries (days)</div><div class="s-desc">Entries that were not saved or updated for this many days are deleted. 0 = keep until deleted.</div><input id="MemoryRetentionDays" type="number" min="0" max="3650"></div>
+        <div class="setting"><div class="s-title">Memory Size (characters)</div><div class="s-desc">How much the memory may hold, all entries together (2,000 to 100,000; one entry has at most 800).</div>
+          <div class="s-more">Up to 8,000 characters (about 2,000 tokens) all entries go with every request. A larger memory goes only as an index, one title per entry: PL/Pilot adds the entries that match your message, and the agent reads others when it needs them. When it is full, the agent merges or removes entries before it saves new ones.</div><input id="MemoryMaxChars" type="number" min="2000" max="100000" step="1000"></div>
+      </details>
+    </section>
 
-    <h4>Appearance</h4>
-    <div class="setting"><div class="s-title"><span class="s-cat">Appearance: </span>Theme</div><div class="s-desc">Same as PL/SQL Developer: its color theme mode (Preferences, User Interface, Appearance). In its default mode Auto that is the Windows app mode.</div>
-      <select id="Theme"><option value="auto">Same as PL/SQL Developer</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
-    <div class="setting"><div class="s-title"><span class="s-cat">Appearance: </span>Language</div>
-      <div class="s-desc">Language of the chat, the settings and the plug-in menus (menus after restarting PL/SQL Developer).</div>
-      <select id="Language"><option value="auto">Automatic</option><option value="en">English</option><option value="de">Deutsch</option></select></div>
-    <div class="setting check"><div class="s-title"><span class="s-cat">Appearance: </span>Developer Tools</div><label><input type="checkbox" id="DevTools"><span class="s-desc">Enable F12 developer tools (after reopening the window).</span></label></div>
+    <section class="s-section" id="sec-mcp">
+      <h4>External Tools (MCP)</h4>
+      <div class="setting"><div class="s-title">Servers</div>
+        <div class="s-desc">MCP servers give the agent access to other systems, e.g. your ticket system or version control.</div>
+        <div class="s-more">The server must be reachable over HTTP (Streamable HTTP or HTTP+SSE); the plug-in starts no programs. Read tools run without asking; tools that change data ask you first and are not available in plan mode and on read-only connections.</div>
+        <div id="mcpList"></div>
+        <div class="row"><button id="btnAddMcp">Add MCP Server</button></div>
+        <div id="mcpError" class="small"></div></div>
+      <div class="setting"><div class="s-title">Team Configuration</div>
+        <div class="s-desc">An mcp.json file, or a folder containing one, with the MCP servers of your team, e.g. on a network share (%VARIABLES% allowed).</div>
+        <div class="s-more">An mcp.json next to the plug-in is always loaded as well. Team servers appear in the list above: you can switch them off, add your own headers (e.g. your token) and change the mode of every tool.</div>
+        <div class="row"><input id="McpConfigPath" placeholder="\\fileserver\dev\plsql-agent\mcp.json"><button id="btnBrowseMcp" title="Choose a file">…</button></div>
+        <div id="mcpTeamInfo" class="small" style="white-space:pre-wrap;margin-top:6px"></div></div>
+    </section>
 
-    <h4>Team Settings</h4>
-    <div class="setting"><div class="s-title"><span class="s-cat">Team: </span>Share Settings</div>
-      <div class="s-desc">Give every colleague the same base configuration. Export saves the settings shown here as a file, without your API key, MCP headers, project folder and window position. A colleague can import the file, or you put it as settings.json into the plug-in folder before you hand the plug-in out: its values are then the defaults of everyone who uses that installation. Their own changes still apply; everything they did not change follows the file. Paths in it (company rules, skills, team MCP configuration) must be reachable for everyone, e.g. on a network share.</div>
-      <div class="row"><button id="btnExportSettings">Export…</button><button id="btnImportSettings">Import…</button></div>
-      <div id="shareResult" class="small" style="white-space:pre-wrap;margin-top:6px"></div>
-      <div id="teamInfo" class="small" style="white-space:pre-wrap;margin-top:6px"></div></div>
+    <section class="s-section" id="sec-data">
+      <h4>Local Data</h4>
+      <div class="setting check"><div class="s-title">Save Chat History</div><label><input type="checkbox" id="SaveChatHistory"><span class="s-desc">Chats and the prompt history (↑) are saved on this PC so you can reopen them. Off: nothing is saved; already saved chats and the prompt history are deleted when you save the settings.</span></label></div>
+      <div class="setting sub" data-parent="SaveChatHistory"><div class="s-title">Saved Content</div><div class="s-desc">What a saved chat contains.</div>
+        <div class="s-more">Without tool results: query results, file and object contents and attachments are left out (the agent's answers are kept as written and may quote data).</div>
+        <select id="ChatHistoryContent"><option value="noResults">Without tool results (recommended)</option><option value="full">Full conversation</option></select></div>
+      <div class="setting sub" data-parent="SaveChatHistory"><div class="s-title">Keep Chats (days)</div><div class="s-desc">Saved chats and prompt history entries older than this are deleted. 0 = keep until deleted manually.</div><input id="ChatRetentionDays" type="number" min="0" max="3650"></div>
+      <div class="setting"><div class="s-title">Keep Backups (days)</div><div class="s-desc">Source backups (Restore previous) older than this are deleted. 0 = keep.</div><input id="BackupRetentionDays" type="number" min="0" max="3650"></div>
+      <div class="setting"><div class="s-title">Keep Log (days)</div><div class="s-desc">Log entries older than this are deleted (the log contains SQL statements of the agent). 0 = keep; the log is limited to 2 × 2 MB.</div><input id="LogRetentionDays" type="number" min="0" max="3650"></div>
+      <div class="setting"><div class="row" style="align-items:center"><button id="btnDeleteHistory">Delete Saved Chats Now</button><span id="historyResult" class="small"></span></div></div>
+    </section>
+
+    <section class="s-section" id="sec-appearance">
+      <h4>Appearance</h4>
+      <div class="setting"><div class="s-title">Theme</div><div class="s-desc">Same as PL/SQL Developer: its color theme mode (Preferences, User Interface, Appearance). In its default mode Auto that is the Windows app mode.</div>
+        <select id="Theme"><option value="auto">Same as PL/SQL Developer</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
+      <div class="setting"><div class="s-title">Size</div><div class="s-desc">Size of the text and the buttons in this window. Ctrl + mouse wheel changes it until the window is opened again.</div>
+        <select id="UiScale"><option value="100">100 %</option><option value="110">110 % (default)</option><option value="125">125 %</option><option value="150">150 %</option></select></div>
+      <div class="setting"><div class="s-title">Language</div>
+        <div class="s-desc">Language of the chat, the settings and the plug-in menus (menus after restarting PL/SQL Developer).</div>
+        <select id="Language"><option value="auto">Automatic</option><option value="en">English</option><option value="de">Deutsch</option></select></div>
+      <details class="s-adv"><summary><span>Advanced</span><span class="adv-count"></span></summary>
+        <div class="setting check"><div class="s-title">Developer Tools</div><label><input type="checkbox" id="DevTools"><span class="s-desc">Enable F12 developer tools (after reopening the window).</span></label></div>
+      </details>
+    </section>
+
+    <section class="s-section" id="sec-team">
+      <h4>Team Settings</h4>
+      <div class="setting"><div class="s-title">Share Settings</div>
+        <div class="s-desc">Give every colleague the same base configuration.</div>
+        <div class="s-more">Export saves the settings shown here as a file, without your API key, MCP headers, project folder and window position. A colleague can import the file, or you put it as settings.json into the plug-in folder before you hand the plug-in out: its values are then the defaults of everyone who uses that installation. Their own changes still apply; everything they did not change follows the file. Paths in it (company rules, skills, team MCP configuration) must be reachable for everyone, e.g. on a network share.</div>
+        <div class="row"><button id="btnExportSettings">Export…</button><button id="btnImportSettings">Import…</button></div>
+        <div id="shareResult" class="small" style="white-space:pre-wrap;margin-top:6px"></div>
+        <div id="teamInfo" class="small" style="white-space:pre-wrap;margin-top:6px"></div></div>
+    </section>
   </div>
   <div class="settings-foot">
     <a id="lnkLog">Open log</a>
@@ -639,7 +756,7 @@ const DE = {
     'Agent: bearbeitet die Aufgabe und nimmt Änderungen vor (mit Ihrer Zustimmung). Plan: untersucht nur und schlägt einen Plan vor.',
   'Attach an object or file (@)': 'Objekt oder Datei anhängen (@)', 'Commands (/)': 'Befehle (/)',
   'Model (change in the settings)': 'Modell (in den Einstellungen änderbar)', 'Search saved chats': 'Gespeicherte Chats durchsuchen',
-  'Ask PL/Pilot, / for commands, @ to attach': 'PL/Pilot fragen – / für Befehle, @ zum Anhängen',
+  'Ask PL/Pilot – / for commands and skills, @ to attach': 'PL/Pilot fragen – / für Befehle und Skills, @ zum Anhängen',
   'Describe the task: the agent investigates (read-only) and proposes a plan': 'Aufgabe beschreiben: Der Agent untersucht (nur lesend) und schlägt einen Plan vor',
   'Stop (Esc)': 'Stoppen (Esc)', 'Send (Enter)': 'Senden (Eingabe)', 'Working…  Esc to stop': 'Arbeitet…  Esc zum Stoppen',
   // messages typed while the agent works (queue)
@@ -686,7 +803,7 @@ const DE = {
     'Liest und bearbeitet Ihre Editorfenster, untersucht die Datenbank, führt Abfragen aus und kompiliert Code. Jede Änderung braucht Ihre Zustimmung.',
   'Explain the code in the active editor': 'Code im aktiven Editor erklären', 'Add exception handling and compile it': 'Fehlerbehandlung ergänzen und kompilieren',
   '/optimize the query in the editor': '/optimize die Abfrage im Editor',
-  'Type {0} for commands, {1} to attach an object or file, {2} for previous prompts.': '{0} für Befehle, {1} zum Anhängen von Objekten oder Dateien, {2} für frühere Eingaben.',
+  'Type {0} for commands and skills, {1} to attach an object or file, {2} for previous prompts.': '{0} für Befehle und Skills, {1} zum Anhängen von Objekten oder Dateien, {2} für frühere Eingaben.',
   // guard
   'Locked': 'Gesperrt', 'Protected': 'Geschützt', 'read-only': 'nur lesen', 'changes allowed': 'Änderungen erlaubt', 'Read-only': 'Nur lesen',
   'The agent may change things on this connection (with your approval). Click to lock it.': 'Der Agent darf auf dieser Verbindung Änderungen vornehmen (mit Ihrer Zustimmung). Klicken zum Sperren.',
@@ -830,6 +947,87 @@ const DE = {
   'Auto Approve SQL': 'SQL automatisch zulassen', 'Execute SQL and compile without asking. DROP, DELETE and TRUNCATE always ask.': 'SQL ohne Rückfrage ausführen und kompilieren. Bei DROP, DELETE und TRUNCATE wird immer gefragt.',
   'Auto Approve File Writes': 'Dateiänderungen automatisch zulassen', 'Write files without asking.': 'Dateien ohne Rückfrage schreiben.',
   'Appearance': 'Darstellung', 'Appearance:': 'Darstellung:', 'Theme': 'Farbschema', 'Same as PL/SQL Developer': 'Wie PL/SQL Developer', 'Same as PL/SQL Developer: its color theme mode (Preferences, User Interface, Appearance). In its default mode Auto that is the Windows app mode.': 'Wie PL/SQL Developer: dessen Farbschema-Modus (Einstellungen, Benutzeroberfläche, Darstellung). In seinem Standardmodus „Auto“ ist das der App-Modus von Windows.','Light': 'Hell', 'Dark': 'Dunkel',
+  'Size': 'Größe', '110 % (default)': '110 % (Standard)',
+  // settings: overview, sections, search, changed values
+  'All settings': 'Alle Einstellungen', 'Search settings': 'Einstellungen durchsuchen', 'No settings found.': 'Keine Einstellungen gefunden.',
+  'Approvals & Safety': 'Freigaben & Sicherheit', 'Database': 'Datenbank', 'Advanced': 'Erweitert', 'Answers': 'Antworten', 'Context': 'Kontext',
+  'Network': 'Netzwerk', 'Allow Without Asking': 'Ohne Rückfrage zulassen', 'Protection': 'Schutz',
+  'Normally every change waits for your approval. What you allow here runs at once – the chat still shows each change with its diff.':
+    'Normalerweise wartet jede Änderung auf Ihre Zustimmung. Was Sie hier zulassen, läuft sofort – der Chat zeigt trotzdem jede Änderung mit ihrem Diff.',
+  'More': 'Mehr', 'Less': 'Weniger', 'Reset': 'Zurücksetzen', 'Back to the default value': 'Zurück zum Standardwert', '{0} changed': '{0} geändert',
+  'Maximum length of one answer of the model, in tokens – its thinking counts too.': 'Maximale Länge einer Antwort des Modells in Tokens – sein Nachdenken zählt mit.',
+  'When long thinking reaches it, the answer is cut off and the agent continues automatically. Raise it if your server allows (e.g. 16,000–32,000); 0 = not sent, the server decides.':
+    'Erreicht langes Nachdenken sie, wird die Antwort abgeschnitten und der Agent setzt automatisch fort. Erhöhen, wenn Ihr Server es erlaubt (z. B. 16.000–32.000); 0 = nicht senden, der Server entscheidet.',
+  "Only needed if the server's HTTPS certificate is not trusted by Windows (the connection test then shows the thumbprints).":
+    'Nur nötig, wenn Windows dem HTTPS-Zertifikat des Servers nicht vertraut (der Verbindungstest zeigt dann die Fingerabdrücke an).',
+  'SHA-1 or SHA-256 thumbprint of the server certificate or of the CA that issued it; several separated by ;.':
+    'SHA-1- oder SHA-256-Fingerabdruck des Serverzertifikats oder der ausstellenden Zertifizierungsstelle; mehrere durch ; getrennt.',
+  'Rows a query of the agent returns at most.': 'So viele Zeilen liefert eine Abfrage des Agents höchstens.',
+  'Ask before a query that Oracle estimates to run this many seconds or longer. 0 = never ask.':
+    'Vor einer Abfrage fragen, deren Laufzeit Oracle auf so viele Sekunden oder mehr schätzt. 0 = nie fragen.',
+  'Before a query of the agent runs, Oracle estimates its runtime (the query is not executed for that). You are asked because a running statement cannot be stopped.':
+    'Bevor eine Abfrage des Agenten läuft, schätzt Oracle ihre Laufzeit (die Abfrage wird dafür nicht ausgeführt). Sie werden gefragt, weil eine laufende Anweisung nicht abgebrochen werden kann.',
+  'When the agent compiles PL/SQL, the Oracle compiler warnings (PLSQL_WARNINGS) are turned on and reported to it.':
+    'Wenn der Agent PL/SQL kompiliert, werden die Compiler-Warnungen von Oracle (PLSQL_WARNINGS) eingeschaltet und ihm gemeldet.',
+  'The unit keeps this setting; warnings your settings treat as errors stay errors.': 'Die Einheit behält diese Einstellung; Warnungen, die Ihre Einstellungen als Fehler behandeln, bleiben Fehler.',
+  'All queries of the agent use the DBA_ dictionary views instead of the ALL_ views.': 'Alle Abfragen des Agenten verwenden die DBA_-Dictionary-Views statt der ALL_-Views.',
+  'ALL_TABLES becomes DBA_TABLES, also in the queries the model writes. Needs SELECT_CATALOG_ROLE; without it the ALL_ views are used.':
+    'Aus ALL_TABLES wird DBA_TABLES, auch in den Abfragen des Modells. Benötigt SELECT_CATALOG_ROLE; ohne sie werden die ALL_-Views verwendet.',
+  "The agent's SQL runs serially, so it does not take parallel execution servers (CPU cores) of the database.":
+    'Das SQL des Agenten läuft seriell und belegt keine Parallel-Server (CPU-Kerne) der Datenbank.',
+  'Its own session gets ALTER SESSION DISABLE PARALLEL QUERY / DML / DDL, every query and DML statement a NO_PARALLEL hint, and PARALLEL hints are removed.':
+    'Seine eigene Sitzung erhält ALTER SESSION DISABLE PARALLEL QUERY / DML / DDL, jede Abfrage und DML-Anweisung einen NO_PARALLEL-Hint, und PARALLEL-Hints werden entfernt.',
+  'Markdown file or folder with your company rules and coding / naming conventions.': 'Markdown-Datei oder -Ordner mit Ihren Firmenregeln und Programmier- und Namenskonventionen.',
+  "For example on a network share, so the whole team uses the same rules (%VARIABLES% allowed). Files in the plug-in's rules folder are always loaded as well.":
+    'Zum Beispiel auf einem Netzlaufwerk, damit das ganze Team dieselben Regeln nutzt (%VARIABLEN% erlaubt). Dateien im rules-Ordner des Plug-ins werden zusätzlich immer geladen.',
+  'Instructions for particular kinds of tasks, e.g. a release script or a review against your checklist.':
+    'Anweisungen für bestimmte Arten von Aufgaben, z. B. ein Release-Skript oder ein Review nach Ihrer Checkliste.',
+  "A skill is a folder with a SKILL.md (name and description at the top, then the instructions; further files may sit next to it). The agent only sees the names and descriptions and loads a skill when a request matches it; you can also start one with /name. Skills are read from the plug-in's skills folder, your personal skills folder, the folders and web addresses entered here (separated by ;) and .plsqlagent\\skills in the project folder.":
+    'Ein Skill ist ein Ordner mit einer SKILL.md (oben Name und Beschreibung, darunter die Anweisungen; weitere Dateien können daneben liegen). Der Agent sieht nur die Namen und Beschreibungen und lädt einen Skill, wenn eine Anfrage dazu passt; Sie können einen Skill auch mit /name starten. Skills werden aus dem skills-Ordner des Plug-ins, Ihrem persönlichen Skill-Ordner, den hier eingetragenen Ordnern und Webadressen (getrennt durch ;) und .plsqlagent\\skills im Projektordner gelesen.',
+  'Typing @ in the input box looks up matching database objects (two small queries each time you pause typing).':
+    'Beim Tippen von @ im Eingabefeld werden passende Datenbankobjekte gesucht (zwei kleine Abfragen bei jeder Tipp-Pause).',
+  'Off: no database queries while you type; @NAME still attaches the object when you send the message.': 'Aus: keine Datenbankabfragen beim Tippen; @NAME hängt das Objekt beim Senden trotzdem an.',
+  'Limit Automatic Continuations': 'Automatisches Fortsetzen begrenzen',
+  'Stop continuing automatically after the number below per request. Off: the agent goes on as long as it makes progress – you can stop it at any time.':
+    'Nach der unten angegebenen Anzahl pro Anfrage nicht mehr automatisch fortsetzen. Aus: Der Agent arbeitet weiter, solange er vorankommt – Sie können ihn jederzeit stoppen.',
+  'How long the agent waits for one tool call – a query, a statement, a compile, a search, a helper – when it does not choose a timeout itself.':
+    'Wie lange der Agent auf einen Werkzeugaufruf wartet – eine Abfrage, eine Anweisung, ein Kompilieren, eine Suche, einen Helfer –, wenn er selbst kein Zeitlimit wählt.',
+  "For calls that can take long it sets one per call from the runtime it expects. Waiting for your approval does not count. After a timeout the agent stops waiting; a database statement keeps running in the agent's session until Oracle finishes it (a plug-in cannot interrupt it).":
+    'Für Aufrufe, die lange dauern können, setzt er es pro Aufruf aus der erwarteten Laufzeit. Das Warten auf Ihre Freigabe zählt nicht mit. Nach Ablauf wartet der Agent nicht mehr; eine Datenbankanweisung läuft in der Sitzung des Agenten weiter, bis Oracle sie beendet (ein Plug-in kann sie nicht abbrechen).',
+  'The agent remembers what makes your daily work faster – how you work, facts about your environment and techniques it worked out with effort – across all chats on this PC.':
+    'Der Agent merkt sich, was Ihre tägliche Arbeit schneller macht – wie Sie arbeiten, Fakten über Ihre Umgebung und Techniken, die er sich mühsam erarbeitet hat –, und zwar über alle Chats auf diesem PC hinweg.',
+  'One memory for all chats and projects. It saves entries itself, merges them when it learns more and removes outdated ones; you can also ask it to remember or forget something. The entries are sent with every request. Off: the memory is neither used nor changed; saved entries are kept until you delete them.':
+    'Ein Gedächtnis für alle Chats und Projekte. Er legt Einträge selbst an, führt sie zusammen, wenn er mehr erfährt, und entfernt veraltete; Sie können ihn auch bitten, sich etwas zu merken oder etwas zu vergessen. Die Einträge werden mit jeder Anfrage mitgeschickt. Aus: Das Gedächtnis wird weder verwendet noch verändert; gespeicherte Einträge bleiben erhalten, bis Sie sie löschen.',
+  'How much the memory may hold, all entries together (2,000 to 100,000; one entry has at most 800).':
+    'Wie viel das Gedächtnis fassen darf, alle Einträge zusammen (2.000 bis 100.000; ein Eintrag hat höchstens 800).',
+  'Up to 8,000 characters (about 2,000 tokens) all entries go with every request. A larger memory goes only as an index, one title per entry: PL/Pilot adds the entries that match your message, and the agent reads others when it needs them. When it is full, the agent merges or removes entries before it saves new ones.':
+    'Bis 8.000 Zeichen (etwa 2.000 Tokens) gehen alle Einträge mit jeder Anfrage mit. Ein größeres Gedächtnis geht nur als Inhaltsverzeichnis mit, ein Titel pro Eintrag: PL/Pilot fügt die Einträge hinzu, die zu Ihrer Nachricht passen, und der Agent liest weitere, wenn er sie braucht. Ist es voll, fasst der Agent Einträge zusammen oder entfernt welche, bevor er neue speichert.',
+  'MCP servers give the agent access to other systems, e.g. your ticket system or version control.':
+    'MCP-Server geben dem Agent Zugriff auf andere Systeme, z. B. Ihr Ticketsystem oder die Versionsverwaltung.',
+  'The server must be reachable over HTTP (Streamable HTTP or HTTP+SSE); the plug-in starts no programs. Read tools run without asking; tools that change data ask you first and are not available in plan mode and on read-only connections.':
+    'Der Server muss per HTTP erreichbar sein (Streamable HTTP oder HTTP+SSE); das Plug-in startet keine Programme. Lesende Tools laufen ohne Rückfrage; Tools, die Daten ändern, fragen vorher und stehen im Planmodus und bei schreibgeschützten Verbindungen nicht zur Verfügung.',
+  'An mcp.json file, or a folder containing one, with the MCP servers of your team, e.g. on a network share (%VARIABLES% allowed).':
+    'Eine mcp.json-Datei oder ein Ordner mit einer solchen, mit den MCP-Servern Ihres Teams, z. B. auf einem Netzlaufwerk (%VARIABLEN% erlaubt).',
+  'An mcp.json next to the plug-in is always loaded as well. Team servers appear in the list above: you can switch them off, add your own headers (e.g. your token) and change the mode of every tool.':
+    'Eine mcp.json neben dem Plug-in wird immer zusätzlich geladen. Die Team-Server erscheinen in der Liste oben: Sie können sie ausschalten, eigene Header ergänzen (z. B. Ihr Token) und den Modus jedes Tools ändern.',
+  'What a saved chat contains.': 'Was ein gespeicherter Chat enthält.',
+  "Without tool results: query results, file and object contents and attachments are left out (the agent's answers are kept as written and may quote data).":
+    'Ohne Werkzeugergebnisse: Abfrageergebnisse, Datei- und Objektinhalte sowie Anhänge werden weggelassen (die Antworten des Agents bleiben wie geschrieben und können Daten zitieren).',
+  'Give every colleague the same base configuration.': 'Allen Kollegen dieselbe Grundkonfiguration geben.',
+  'Export saves the settings shown here as a file, without your API key, MCP headers, project folder and window position. A colleague can import the file, or you put it as settings.json into the plug-in folder before you hand the plug-in out: its values are then the defaults of everyone who uses that installation. Their own changes still apply; everything they did not change follows the file. Paths in it (company rules, skills, team MCP configuration) must be reachable for everyone, e.g. on a network share.':
+    'Exportieren speichert die hier angezeigten Einstellungen als Datei, ohne Ihren API-Schlüssel, MCP-Header, Projektordner und die Fensterposition. Kollegen können die Datei importieren, oder Sie legen sie als settings.json in den Plug-in-Ordner, bevor Sie das Plug-in weitergeben: Ihre Werte sind dann die Voreinstellungen aller, die diese Installation verwenden. Eigene Änderungen bleiben erhalten; alles, was jemand nicht geändert hat, folgt der Datei. Pfade darin (Firmenregeln, Skills, Team-MCP-Konfiguration) müssen für alle erreichbar sein, z. B. auf einem Netzlaufwerk.',
+  // the summaries in the settings overview
+  'Not set up': 'Nicht eingerichtet', 'editor edits': 'Editor-Änderungen', 'file writes': 'Dateiänderungen', 'Without asking: {0}': 'Ohne Rückfrage: {0}',
+  'Every change asks first': 'Jede Änderung fragt vorher', 'protected: {0}': 'geschützt: {0}', 'Own session': 'Eigene Sitzung', 'Shares your session': 'Teilt Ihre Sitzung',
+  'DBA_ views': 'DBA_-Views', 'ALL_ views': 'ALL_-Views', 'up to {0} rows': 'bis {0} Zeilen', 'serial': 'seriell',
+  'Own system prompt': 'Eigener System-Prompt', 'Company rules': 'Firmenregeln', '1 skill': '1 Skill', '{0} skills': '{0} Skills',
+  'Personal instructions': 'Persönliche Anweisungen', 'Default instructions': 'Standard-Anweisungen',
+  'Project: {0}': 'Projekt: {0}', 'No project folder': 'Kein Projektordner', 'continues automatically': 'setzt automatisch fort',
+  'On': 'An', 'On · no entries yet': 'An · noch keine Einträge', 'On · 1 entry': 'An · 1 Eintrag', 'On · {0} entries': 'An · {0} Einträge', 'No servers': 'Keine Server', '1 server': '1 Server', '{0} servers': '{0} Server',
+  'Chats are not saved': 'Chats werden nicht gespeichert', 'Chats are kept {0} days': 'Chats werden {0} Tage aufbewahrt',
+  'Chats are kept until you delete them': 'Chats bleiben, bis Sie sie löschen',
+  'Team settings file in use': 'Team-Einstellungsdatei aktiv', 'Export or import settings': 'Einstellungen exportieren oder importieren',
+  'Size of the text and the buttons in this window. Ctrl + mouse wheel changes it until the window is opened again.': 'Größe von Text und Schaltflächen in diesem Fenster. Strg + Mausrad ändert sie, bis das Fenster wieder geöffnet wird.',
   'Language': 'Sprache', 'Language of the chat, the settings and the plug-in menus (menus after restarting PL/SQL Developer).': 'Sprache des Chats, der Einstellungen und der Plug-in-Menüs (Menüs nach Neustart von PL/SQL Developer).',
   'Automatic': 'Automatisch', 'Developer Tools': 'Entwicklertools', 'Enable F12 developer tools (after reopening the window).': 'F12-Entwicklertools aktivieren (nach erneutem Öffnen des Fensters).',
   'Open log': 'Log öffnen', 'Open backups folder': 'Sicherungsordner öffnen', 'Cancel': 'Abbrechen', 'Save': 'Speichern', 'Apply': 'Übernehmen', 'Close': 'Schließen',
@@ -869,6 +1067,10 @@ const DE = {
   'Timeout (s)': 'Zeitlimit (s)', 'Send Windows login': 'Windows-Anmeldung senden',
   'Only for servers that require Windows authentication (NTLM/Kerberos).': 'Nur für Server, die eine Windows-Anmeldung (NTLM/Kerberos) verlangen.',
   'All tools are off: switch on the ones the agent may use.': 'Alle Tools sind aus: Schalten Sie die ein, die der Agent verwenden darf.', 'server: read-only': 'Server: nur lesend', 'server: changes data': 'Server: ändert Daten',
+  '1 tool': '1 Tool', '{0} tools': '{0} Tools', '{0} read': '{0} lesend', '{0} change data': '{0} ändern Daten', '{0} off': '{0} aus',
+  'Show or hide the tools': 'Tools ein- oder ausblenden',
+  'Skip': 'Überspringen', 'Skipping…': 'Wird übersprungen…',
+  'Stop waiting for this step: the agent goes on without its result': 'Nicht mehr auf diesen Schritt warten: Der Agent macht ohne sein Ergebnis weiter',
   'Read (runs without asking)': 'Lesen (ohne Rückfrage)', 'Changes data (asks first)': 'Ändert Daten (fragt vorher)', 'Off': 'Aus',
   'Connected: {0} ({1}, protocol {2}), {3} tool(s)': 'Verbunden: {0} ({1}, Protokoll {2}), {3} Tool(s)', 'The server sent no tools.': 'Der Server bietet keine Tools an.',
   'Connecting…': 'Verbindung wird hergestellt…', 'Not connected: {0}': 'Nicht verbunden: {0}',
@@ -911,7 +1113,7 @@ function t(en, ...args) {
 const tr = t; // alias for places where 't' is used as a variable name
 /** Translates the static texts, placeholders and tooltips outside the chat messages. */
 function applyI18n() {
-  const skip = '#messages, #chatList, #popup, #tasks, #queue, #memoryList, #memorySummary, #memoryInfo, #memoryResult, #txn, #ctx, #modelLabel, #meter, #hint, #guard, #btnMode, #promptState, #rulesInfo, #testResult, #ctxDetect, #edInfo, #edTitle, #mcpList, #mcpError, #mcpTeamInfo, #skillsList, #skillsInfo, #shareResult, #teamInfo, script, style';
+  const skip = '#messages, #chatList, #popup, #tasks, #queue, #memoryList, #memorySummary, #memoryInfo, #memoryResult, #txn, #ctx, #modelLabel, #meter, #hint, #guard, #btnMode, #promptState, #rulesInfo, #testResult, #ctxDetect, #edInfo, #edTitle, #mcpList, #mcpError, #mcpTeamInfo, #skillsList, #skillsInfo, #shareResult, #teamInfo, #settingsHome, #settingsTitle, .adv-count, script, style';
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT,
     { acceptNode: n => n.parentElement && !n.parentElement.closest(skip) && n.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
   const nodes = [];
@@ -1051,7 +1253,7 @@ function updatePlaceholder() {
   inputEl.placeholder = busy && document.querySelector('.approval.question:not(.done)') ? t('Type your answer to the question above (Enter), or click an option')
     : busy ? t('Add a message: the agent reads it after its current step (Enter)')
     : mode === 'plan' ? t('Describe the task: the agent investigates (read-only) and proposes a plan')
-    : t('Ask PL/Pilot, / for commands, @ to attach');
+    : t('Ask PL/Pilot – / for commands and skills, @ to attach');
 }
 $('btnMode').onclick = () => {
   mode = mode === 'plan' ? 'agent' : 'plan'; renderMode(); inputEl.focus();
@@ -1445,7 +1647,7 @@ function showEmpty() {
   const ex = el('div', 'examples');
   EXAMPLES.map(x => t(x)).forEach(x => { const b = el('button', null, esc(x)); b.onclick = () => { inputEl.value = x; inputEl.focus(); autosize(); }; ex.appendChild(b); });
   e.appendChild(ex);
-  e.appendChild(el('div', 'tips', t('Type {0} for commands, {1} to attach an object or file, {2} for previous prompts.', '<code>/</code>', '<code>@</code>', '<code>↑</code>')));
+  e.appendChild(el('div', 'tips', t('Type {0} for commands and skills, {1} to attach an object or file, {2} for previous prompts.', '<code>/</code>', '<code>@</code>', '<code>↑</code>')));
   e.querySelector('.brand, .logo').onclick = openAbout; // a little easter egg
   messagesEl.appendChild(e);
 }
@@ -1591,18 +1793,32 @@ function toolStart(m) {
     '<div class="tbody"><div class="label">' + t('Input') + '</div><pre>' + esc(m.args || '') + '</pre><div class="result"></div></div>';
   tools[m.callId] = d;
   d.__start = Date.now();
+  // after a few seconds a Skip button: the agent stops waiting for this step only (not for a question to the user)
+  if (!replaying && m.name !== 'ask_user') {
+    const skip = el('button', 'tskip', esc(t('Skip')));
+    skip.title = t('Stop waiting for this step: the agent goes on without its result');
+    skip.onclick = e => {
+      e.preventDefault(); e.stopPropagation();
+      skip.disabled = true; skip.textContent = t('Skipping…');
+      send({ type: 'skip_tool', callId: m.callId });
+    };
+    d.querySelector('summary').appendChild(skip);
+    d.__slow = setTimeout(() => d.classList.add('slow'), 3000);
+  }
   if (needHead) { const b = responseBlock('assistant'); append(b); }
   append(d);
   if (run) { run.tools++; runAct('tool', String(m.name || '').replace('__', ' › ') + (m.summary ? ' ' + m.summary : '')); }
 }
 function toolEnd(m) {
   const d = tools[m.callId]; if (!d) return;
-  d.classList.remove('running'); d.classList.add(m.ok ? 'ok' : 'err');
-  d.querySelector('.status').innerHTML = icon(m.ok ? 'check' : 'error');
+  const meta = m.meta || {};
+  clearTimeout(d.__slow);
+  const skip = d.querySelector('.tskip'); if (skip) skip.remove();
+  d.classList.remove('running', 'slow'); d.classList.add(m.ok ? 'ok' : meta.skipped ? 'skipped' : 'err');
+  d.querySelector('.status').innerHTML = icon(m.ok ? 'check' : meta.skipped ? 'stop' : 'error');
   if (!replaying && d.__start) d.querySelector('summary').appendChild(el('span', 'tdur', esc(fmtDuration(Date.now() - d.__start))));
   if (run) runAct('between');
   d.querySelector('.result').innerHTML = '<div class="label">' + t('Output') + '</div><pre>' + esc(m.result || '') + '</pre>';
-  const meta = m.meta || {};
   const buttons = [];
   (meta.undo || []).forEach(u => buttons.push('<button class="small" data-undo="' + esc(u.id) + '" title="' + esc(t('Revert {0}', u.label) + ' – ' + t('Put the previous text back')) + '">' + icon('discard') + '<span> ' + esc(t('Revert {0}', u.label)) + '</span></button>'));
   if (meta.rewind) buttons.push('<button class="small" data-rewind-call="' + esc(m.callId) + '" title="' + t('Undo the changes of this step and of everything after it') + '">' + icon('rewind') + '<span> ' + t('Undo from here') + '</span></button>');
@@ -1626,12 +1842,25 @@ function renderDiff(diff) {
     return cls ? '<span class="' + cls + '">' + esc(l) + '</span>' : esc(l) + '\n';
   }).join('') + '</span></pre>';
 }
-function approval(m) {
-  const card = el('div', 'approval');
+// title, warning and the change itself (diff, or the statement / new file)
+function approvalBody(m) {
   let html = '<div class="ahead">' + icon('shield') + '<span>' + esc(m.title) + '</span></div>';
   if (m.warning) html += '<div class="warn">' + icon('warning') + esc(m.warning) + '</div>';
   if (m.diff) html += renderDiff(m.diff);
   else if (m.detail) html += '<pre><code>' + highlight(m.detail, m.language || 'sql') + '</code></pre>';
+  return html;
+}
+// a change that ran without asking ("Always Allow" in this chat, or an Auto Approve setting): shown like a decided
+// card, so the user still sees what each step changed
+function approvalAuto(m) {
+  const card = el('div', 'approval done auto', approvalBody(m) + '<div class="verdict ok">' + icon('check') + esc(m.text || '') + '</div>');
+  const toolEl = tools[m.callId];
+  if (toolEl) toolEl.after(card); else append(card);
+  follow();
+}
+function approval(m) {
+  const card = el('div', 'approval');
+  let html = approvalBody(m);
   html += '<div class="aactions">' +
     '<button class="primary" data-a="yes">' + t('Allow') + '</button>' +
     (m.category && !m.alwaysAsk && !/-destructive$/.test(m.category) ? '<button data-a="always" title="' + t('Allow this and similar actions for the rest of this chat') + '">' + t('Always Allow') + '</button>' : '') +
@@ -1902,9 +2131,12 @@ function typeTrigger(ch) {
 }
 $('btnAt').onclick = () => typeTrigger('@');
 $('btnSlash').onclick = () => typeTrigger('/');
+// the buttons must not take the focus from the input box: its blur would close the list they open
+['btnAt', 'btnSlash'].forEach(id => $(id).addEventListener('mousedown', e => e.preventDefault()));
 inputEl.addEventListener('input', () => { autosize(); updatePopup(); });
 inputEl.addEventListener('click', updatePopup);
-inputEl.addEventListener('blur', () => setTimeout(closePopup, 150));
+// closed a moment after the input box lost the focus (a click into the list still counts) – unless it has it back
+inputEl.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inputEl) closePopup(); }, 150));
 inputEl.addEventListener('keydown', e => {
   if (pop.open) {
     if (e.key === 'ArrowDown') { e.preventDefault(); moveActive(1); return; }
@@ -2018,18 +2250,22 @@ function replay(events) {
 const FIELDS = ['BaseUrl', 'ApiKey', 'Model', 'Temperature', 'MaxTokens', 'ContextWindowTokens', 'DetectContextWindow', 'CompactAtPercent',
   'ScaleWithContextWindow', 'MaxToolOutputChars', 'ContextBudgetChars', 'ExploreMaxChars', 'RequestTimeoutSeconds', 'ExtraBodyJson',
   'UseSystemProxy', 'TrustedCertificates', 'RequestUsage', 'WorkspaceDir', 'ExtraInstructions', 'CompanyRulesPath', 'CompanyRulesEnabled', 'SkillsEnabled', 'SkillsPath', 'SkillsWindowsLogin',
-  'McpConfigPath', 'CustomCommands', 'MaxSteps', 'AutoContinue', 'MaxAutoContinues', 'SubtaskMaxSteps', 'SubtaskModel',
+  'McpConfigPath', 'CustomCommands', 'MaxSteps', 'AutoContinue', 'LimitAutoContinues', 'MaxAutoContinues', 'SubtaskMaxSteps', 'SubtaskModel',
   'MaxQueryRows', 'ConfirmSlowQuerySeconds', 'ToolTimeoutSeconds', 'MaxToolTimeoutSeconds', 'CompilerWarnings', 'MentionSuggestions', 'ProtectedConnections', 'BackupBeforeChanges',
   'SaveChatHistory', 'ChatHistoryContent', 'ChatRetentionDays', 'BackupRetentionDays', 'LogRetentionDays', 'MemoryEnabled', 'MemoryRetentionDays', 'MemoryMaxChars',
-  'ReadOnlyMode', 'SeparateSession', 'AllowChangesInMainSession', 'UseDbaViews', 'DisableParallel', 'AutoApproveEditorEdits', 'AutoApproveSql', 'AutoApproveFileWrites', 'DevTools', 'Theme', 'Language'];
+  'ReadOnlyMode', 'SeparateSession', 'AllowChangesInMainSession', 'UseDbaViews', 'DisableParallel', 'AutoApproveEditorEdits', 'AutoApproveSql', 'AutoApproveFileWrites', 'DevTools', 'Theme', 'UiScale', 'Language'];
 let settingsBase = {};
-function openSettings(cfg) {
+function openSettings(cfg, defaults, section) {
+  if (defaults) settingsDefaults = defaults;
   fillSettings(cfg);
   $('testResult').textContent = '';
   $('ctxDetect').textContent = '';
   $('shareResult').textContent = '';
+  document.querySelectorAll('.setting.more-open').forEach(s => s.classList.remove('more-open'));
+  document.querySelectorAll('details.s-adv').forEach(d => d.open = false);
   $('settings').classList.add('open');
-  $('BaseUrl').focus();
+  showSettingsSection(section || null);
+  if (section === 'model') $('BaseUrl').focus(); else $('settingsSearch').focus();
 }
 /** Puts a configuration into the form (opening the settings, Import). */
 function fillSettings(cfg) {
@@ -2044,6 +2280,9 @@ function fillSettings(cfg) {
   updatePromptState();
   updateToggles();
   showLimits();
+  updateDependentSettings();
+  updateSettingMarkers();
+  refreshSettingsHome();
 }
 
 // the size limits in effect (same formulas as AgentConfig.ToolOutputLimit / ContextBudgetLimit / ExploreOutputLimit)
@@ -2065,6 +2304,7 @@ function updatePromptState() {
   const custom = !!(settingsBase.SystemPromptOverride || '').trim();
   $('promptState').textContent = custom ? t('Customized ({0} characters)', settingsBase.SystemPromptOverride.length) : t('Default');
   $('btnResetPrompt').disabled = !custom;
+  updateSettingMarkers();
 }
 function openEditor(kind, title, info, text, opts) {
   editorMode = kind;
@@ -2109,12 +2349,206 @@ $('edReset').onclick = () => { $('edText').value = defaultPrompt; };
 $('edTemplate').onclick = () => { if (!$('edText').value.trim() || confirm(t('Replace the current text with the template?'))) $('edText').value = rulesTemplate; };
 $('edCancel').onclick = closeEditor;
 function closeSettings() { $('settings').classList.remove('open'); inputEl.focus(); }
-// table of contents for the settings sections (like the VS Code settings editor)
-document.querySelectorAll('#settingsBody h4').forEach(h => {
-  const a = el('a', null, esc(h.textContent));
-  a.onclick = e => { e.preventDefault(); $('settingsBody').scrollTop = h.offsetTop - $('settingsBody').offsetTop - 4; };
-  $('settingsToc').appendChild(a);
+
+// ---------------------------------------------------------------- settings: overview, sections, search
+// The settings open on an overview (one line per section with what is set there); a section shows its settings,
+// the less used ones folded under "Advanced". The search box filters all sections, Advanced included.
+let settingsSection = null;      // the open section (id without "sec-"), null: the overview
+let settingsDefaults = {};       // the values without the user's changes (built-in defaults + team settings.json)
+let memoryCount = null, teamSettingsInUse = false;
+const SECTIONS = [...document.querySelectorAll('.s-section')].map(s => s.id.slice(4));
+const sectionTitle = id => $('sec-' + id).querySelector('h4').textContent;
+const settingsQuery = () => $('settingsSearch').value.trim().toLowerCase();
+function renderSettingsView() {
+  const q = settingsQuery(), root = $('settings');
+  const section = q ? null : settingsSection;
+  root.classList.toggle('searching', !!q);
+  root.classList.toggle('in-section', !!section);
+  document.querySelectorAll('.s-section').forEach(sec => sec.classList.toggle('current', sec.id === 'sec-' + section));
+  $('btnSettingsBack').style.display = section ? '' : 'none';
+  $('settingsTitle').textContent = section ? sectionTitle(section) : t('Settings');
+  if (q) applySettingsSearch(q); else clearSettingsSearch();
+  if (!q && !section) renderSettingsHome();
+}
+/** Opens a section (null: the overview); also used by the harness. */
+function showSettingsSection(id) {
+  settingsSection = id && $('sec-' + id) ? id : null;
+  $('settingsSearch').value = '';
+  renderSettingsView();
+  $('settingsBody').scrollTop = 0;
+}
+function renderSettingsHome() {
+  const home = $('settingsHome');
+  home.innerHTML = '';
+  SECTIONS.forEach(id => {
+    const b = el('button', 's-home-row', '<span class="s-home-text"><span class="s-home-title"></span><span class="s-home-sum"></span></span>' + icon('chev'));
+    b.dataset.sec = id;
+    b.querySelector('.s-home-title').textContent = sectionTitle(id);
+    const sum = sectionSummary(id);
+    b.querySelector('.s-home-sum').textContent = sum;
+    b.title = sum;
+    b.onclick = () => showSettingsSection(id);
+    home.appendChild(b);
+  });
+}
+/** What is set in a section, in a few words (from the values in the form, so unsaved changes show too). */
+function sectionSummary(id) {
+  const v = f => $(f).value.trim(), on = f => $(f).checked, num = n => Number(n).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
+  const option = f => { const e = $(f); return e.selectedIndex >= 0 ? e.options[e.selectedIndex].text : e.value; };
+  const join = parts => parts.filter(Boolean).join(' · ');
+  switch (id) {
+    case 'model': {
+      if (!v('Model') && !v('BaseUrl')) return t('Not set up');
+      let host = v('BaseUrl');
+      try { host = new URL(host).host; } catch (e) { /* not a URL yet */ }
+      return join([v('Model'), host]);
+    }
+    case 'approvals': {
+      const auto = [['AutoApproveEditorEdits', 'editor edits'], ['AutoApproveSql', 'SQL'], ['AutoApproveFileWrites', 'file writes']].filter(([f]) => on(f)).map(([, l]) => t(l));
+      return join([on('ReadOnlyMode') ? t('Read-only Mode') : auto.length ? t('Without asking: {0}', auto.join(', ')) : t('Every change asks first'),
+        v('ProtectedConnections') ? t('protected: {0}', v('ProtectedConnections')) : '']);
+    }
+    case 'database':
+      return join([on('SeparateSession') ? t('Own session') : t('Shares your session'), on('UseDbaViews') ? t('DBA_ views') : t('ALL_ views'),
+        t('up to {0} rows', num(+v('MaxQueryRows') || 0)), on('DisableParallel') ? t('serial') : '']);
+    case 'instructions': {
+      const skills = skillsLoaded && on('SkillsEnabled') ? skillItems.filter(s => !s.error && !s.replacedBy && s.enabled !== false).length : 0;
+      return join([(settingsBase.SystemPromptOverride || '').trim() ? t('Own system prompt') : '',
+        on('CompanyRulesEnabled') && v('CompanyRulesPath') ? t('Company rules') : '',
+        skills === 1 ? t('1 skill') : skills > 1 ? t('{0} skills', skills) : '',
+        v('ExtraInstructions') ? t('Personal instructions') : '']) || t('Default instructions');
+    }
+    case 'agent':
+      return join([v('WorkspaceDir') ? t('Project: {0}', v('WorkspaceDir').replace(/[\\/]+$/, '').split(/[\\/]/).pop()) : t('No project folder'),
+        on('AutoContinue') ? t('continues automatically') : '']);
+    case 'memory':
+      return !on('MemoryEnabled') ? t('Off') : memoryCount == null ? t('On') : memoryCount === 0 ? t('On · no entries yet') : memoryCount === 1 ? t('On · 1 entry') : t('On · {0} entries', memoryCount);
+    case 'mcp': {
+      const n = [...document.querySelectorAll('#mcpList .mcp-server .mcp-enabled')].filter(c => c.checked).length;
+      return n === 0 ? t('No servers') : n === 1 ? t('1 server') : t('{0} servers', n);
+    }
+    case 'data':
+      return !on('SaveChatHistory') ? t('Chats are not saved') : +v('ChatRetentionDays') > 0 ? t('Chats are kept {0} days', +v('ChatRetentionDays')) : t('Chats are kept until you delete them');
+    case 'appearance': return join([option('Theme'), $('UiScale').value + ' %', option('Language')]);
+    case 'team': return teamSettingsInUse ? t('Team settings file in use') : t('Export or import settings');
+  }
+  return '';
+}
+/** The overview shows what the host sends later (skills, memory, MCP servers, team settings): render it again if it is visible. */
+function refreshSettingsHome() {
+  if ($('settings').classList.contains('open') && !settingsSection && !settingsQuery()) renderSettingsHome();
+}
+// search: a setting matches if all words occur in it (title, description, its longer explanation, options, lists);
+// a section whose title matches shows all its settings
+function settingSearchText(s, withMore) {
+  const c = s.cloneNode(true);
+  c.querySelectorAll('.s-more-link, .s-reset' + (withMore ? '' : ', .s-more')).forEach(e => e.remove());
+  return c.textContent.toLowerCase();
+}
+function applySettingsSearch(q) {
+  const words = q.split(/\s+/), all = text => words.every(w => text.includes(w));
+  let any = false;
+  document.querySelectorAll('.s-section').forEach(sec => {
+    const whole = all(sec.querySelector('h4').textContent.toLowerCase());
+    let hits = 0;
+    sec.querySelectorAll('.setting').forEach(s => {
+      const hit = whole || all(settingSearchText(s, true));
+      s.classList.toggle('hit', hit);
+      // found only in the longer explanation: show it
+      s.classList.toggle('more-search', hit && !whole && !!s.querySelector(':scope > .s-more') && !all(settingSearchText(s, false)));
+      if (hit) hits++;
+    });
+    sec.classList.toggle('nohit', !hits);
+    sec.querySelectorAll('details.s-adv').forEach(d => {
+      if (d.dataset.userOpen === undefined) d.dataset.userOpen = d.open ? '1' : '';
+      d.open = !!d.querySelector('.setting.hit');
+    });
+    if (hits) any = true;
+  });
+  $('settingsNoHit').style.display = any ? 'none' : '';
+}
+function clearSettingsSearch() {
+  document.querySelectorAll('.s-section .setting').forEach(s => s.classList.remove('hit', 'more-search'));
+  document.querySelectorAll('.s-section').forEach(sec => sec.classList.remove('nohit'));
+  document.querySelectorAll('details.s-adv').forEach(d => {
+    if (d.dataset.userOpen === undefined) return;
+    d.open = d.dataset.userOpen === '1';
+    delete d.dataset.userOpen;
+  });
+  $('settingsNoHit').style.display = 'none';
+}
+$('btnSettingsBack').innerHTML = icon('chev');
+$('btnSettingsBack').onclick = () => showSettingsSection(null);
+$('settingsSearch').addEventListener('input', () => { renderSettingsView(); $('settingsBody').scrollTop = 0; });
+// Escape in the search box clears the search (a second Escape closes the settings)
+$('settingsSearch').addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('settingsSearch').value) { e.preventDefault(); e.stopPropagation(); $('settingsSearch').value = ''; renderSettingsView(); }
 });
+// in the search results, a section title opens that section
+document.querySelectorAll('.s-section > h4').forEach(h => h.onclick = () => { if (settingsQuery()) showSettingsSection(h.parentElement.id.slice(4)); });
+document.querySelectorAll('details.s-adv > summary').forEach(sm => sm.insertAdjacentHTML('afterbegin', icon('chev')));
+
+// "More": the longer explanation of a setting
+document.querySelectorAll('#settingsBody .setting').forEach(s => {
+  if (!s.querySelector(':scope > .s-more')) return;
+  const desc = s.querySelector('.s-desc');
+  const a = el('a', 's-more-link', '<span class="m-more">More</span><span class="m-less">Less</span>');
+  a.href = '#';
+  // inside a checkbox's label: the link must not switch the checkbox
+  a.onclick = e => { e.preventDefault(); e.stopPropagation(); s.classList.toggle('more-open'); };
+  desc.appendChild(a);
+});
+
+// changed settings: a bar and "Reset" (back to the built-in default, or the team's value from settings.json)
+const NOT_MARKED = new Set(['ApiKey']);
+const settingFields = s => [...s.querySelectorAll('input[id], select[id], textarea[id]')].map(e => e.id).filter(id => FIELDS.includes(id) && !NOT_MARKED.has(id));
+function normalizedValue(e, v) {
+  if (e.type === 'checkbox') return !!v;
+  if (e.type === 'number') return v === '' || v == null ? 0 : +v;
+  return String(v ?? '').replace(/\r\n/g, '\n');
+}
+function fieldChanged(id) {
+  const e = $(id);
+  return id in settingsDefaults && normalizedValue(e, e.type === 'checkbox' ? e.checked : e.value) !== normalizedValue(e, settingsDefaults[id]);
+}
+function updateSettingMarkers() {
+  document.querySelectorAll('#settingsBody .setting').forEach(s => {
+    const changed = s.dataset.custom === 'prompt' ? !!(settingsBase.SystemPromptOverride || '').trim() : settingFields(s).some(fieldChanged);
+    s.classList.toggle('changed', changed);
+  });
+  document.querySelectorAll('details.s-adv').forEach(d => {
+    const n = d.querySelectorAll('.setting.changed').length;
+    d.querySelector('.adv-count').textContent = n ? '· ' + t('{0} changed', n) : '';
+  });
+}
+document.querySelectorAll('#settingsBody .setting').forEach(s => {
+  if (!settingFields(s).length) return;
+  const r = el('a', 's-reset', 'Reset');
+  r.href = '#';
+  r.title = 'Back to the default value';
+  r.onclick = e => {
+    e.preventDefault();
+    settingFields(s).filter(fieldChanged).forEach(id => {
+      const f = $(id), d = settingsDefaults[id];
+      if (f.type === 'checkbox') f.checked = !!d; else f.value = d ?? '';
+      f.dispatchEvent(new Event('input', { bubbles: true }));
+      f.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    updateSettingMarkers();
+  };
+  s.querySelector('.s-title').appendChild(r);
+});
+// settings that only matter while the one above them is on
+function updateDependentSettings() {
+  document.querySelectorAll('#settingsBody .setting.sub[data-parent]').forEach(s => {
+    const off = !$(s.dataset.parent).checked;
+    s.classList.toggle('off', off);
+    s.querySelectorAll('input, select, textarea').forEach(e => e.disabled = off);
+  });
+}
+['input', 'change'].forEach(ev => $('settingsBody').addEventListener(ev, e => {
+  if (e.target.closest('.setting')) { updateSettingMarkers(); updateDependentSettings(); }
+}));
 function readSettings() {
   const o = Object.assign({}, settingsBase);
   FIELDS.forEach(f => { const e = $(f); if (!e) return; o[f] = e.type === 'checkbox' ? e.checked : e.type === 'number' ? (e.value === '' ? 0 : +e.value) : e.value; });
@@ -2134,12 +2568,14 @@ function updateToggles() {
   $('SkillsPath').parentElement.classList.toggle('off', !skills);
   $('skillsList').classList.toggle('off', !skills);
   $('memoryList').classList.toggle('off', !$('MemoryEnabled').checked);
+  refreshSettingsHome();
 }
 
 // ---------------------------------------------------------------- memory across chats
 const MEMORY_KINDS = { workflow: 'Workflow', environment: 'Environment', technique: 'Technique' };
 function renderMemories(m) {
   const items = m.items || [];
+  memoryCount = items.length;
   const num = n => Number(n).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
   $('memoryInfo').textContent = items.length
     ? t('{0} entries, {1} of {2} characters. File: {3}', items.length, num(m.chars), num(m.max), m.file)
@@ -2196,6 +2632,7 @@ function renderSkills(m) {
   $('skillsInfo').textContent = ((m.remote || []).length ? m.remote.join('\n') + '\n' : '') +
     (skillItems.length ? t('{0} skill(s).', usable) : t('No skills found.')) + ' ' + t('Personal skills folder: {0}', m.personalDir || '') +
     '\n' + t('Plug-in skills folder: {0}', m.pluginDir || '');
+  refreshSettingsHome();
 }
 /** The skills switched off: the unchecked ones listed, plus those of the saved settings that are not listed (e.g. a share is offline). */
 function readDisabledSkills() {
@@ -2228,6 +2665,8 @@ function settingsImported(m) {
   shareResult(t('Imported {0} setting(s) from {1}. Check them and click Save to keep them.', m.count, m.path));
 }
 function teamSettings(m) {
+  teamSettingsInUse = !!m.exists && !m.error;
+  refreshSettingsHome();
   $('teamInfo').textContent = m.error ? '✖ ' + t('Team settings {0} cannot be read: {1}', m.path, m.error)
     : m.exists ? t('Team settings in use: {0} ({1} value(s): {2}). Values you have not changed come from this file.', m.path, m.count, (m.keys || []).join(', '))
     : t('No team settings: {0} does not exist.', m.path);
@@ -2354,14 +2793,28 @@ function renderMcpTools(card) {
   const known = Object.assign({}, (st.team && st.team.Tools) || {}, st.saved);
   const list = st.tools || Object.keys(known).map(n => ({ name: n }));
   if (!list.length) { box.innerHTML = ''; return; }
-  box.innerHTML = list.map(tl => {
+  // folded unless the user opened it (st.open survives the re-rendering when the connection status arrives)
+  box.innerHTML = '<details' + (st.open ? ' open' : '') + '><summary title="' + esc(t('Show or hide the tools')) + '">' + icon('chev', 'chev') +
+    '<span class="tsum"></span></summary><div class="tlist">' + list.map(tl => {
     const mode = current[tl.name] || st.saved[tl.name] || mcpDefaultMode(st, tl);
     // a server the user added starts with everything off: what the server says about the tool helps to choose the mode
     const hint = st.newOff && tl.defaultMode ? ' <span class="small">· ' + esc(t(tl.defaultMode === 'read' ? 'server: read-only' : 'server: changes data')) + '</span>' : '';
     return '<div class="trow" data-tool="' + esc(tl.name) + '"><div class="tn"><b>' + esc(tl.name) + '</b>' + hint +
       (tl.description ? '<div title="' + esc(tl.description) + '">' + esc(tl.description) + '</div>' : '') + '</div><select>' +
       MCP_MODES.map(([v, l]) => '<option value="' + v + '"' + (v === mode ? ' selected' : '') + '>' + esc(t(l)) + '</option>').join('') + '</select></div>';
-  }).join('');
+  }).join('') + '</div></details>';
+  const d = box.querySelector('details');
+  d.addEventListener('toggle', () => { st.open = d.open; });
+  box.onchange = () => mcpToolSummary(card);
+  mcpToolSummary(card);
+}
+/** The line next to the arrow: how many tools, and how many of them read, change data or are off. */
+function mcpToolSummary(card) {
+  const sum = card.querySelector('.mcp-tools .tsum'); if (!sum) return;
+  const modes = [...card.querySelectorAll('.mcp-tools .trow select')].map(s => s.value);
+  const n = mode => modes.filter(m => m === mode).length;
+  const parts = [[n('read'), '{0} read'], [n('write'), '{0} change data'], [n('off'), '{0} off']].filter(([c]) => c).map(([c, l]) => t(l, c));
+  sum.textContent = (modes.length === 1 ? t('1 tool') : t('{0} tools', modes.length)) + (parts.length ? ' · ' + parts.join(', ') : '');
 }
 /**
  * The settings of a card. Team servers: only what the user changed (enabled, own headers, tool modes that differ from
@@ -2428,6 +2881,8 @@ function mcpTestResult(m) {
   mcpState[m.uid].tools = m.tools || [];
   renderMcpTools(card);
   const allOff = mcpState[m.uid].newOff && (m.tools || []).length && ![...card.querySelectorAll('.mcp-tools select')].some(s => s.value !== 'off');
+  // a new server's tools are all off: open the list, the user has to switch on the ones the agent may use
+  if (allOff) { mcpState[m.uid].open = true; card.querySelector('.mcp-tools details').open = true; }
   setMcpStatus(card, mcpConnectedText(m) + (allOff ? ' ' + t('All tools are off: switch on the ones the agent may use.') : ''), 'ok');
   mcpOffers(card, m);
 }
@@ -2442,7 +2897,7 @@ $('btnCancelSettings').onclick = closeSettings;
 $('btnCloseSettings').onclick = closeSettings;
 $('btnSaveSettings').onclick = () => {
   const problem = mcpNameProblem() || mcpHeaderProblem();
-  if (problem) { $('mcpError').textContent = problem; $('mcpError').scrollIntoView({ block: 'nearest' }); return; }
+  if (problem) { showSettingsSection('mcp'); $('mcpError').textContent = problem; $('mcpError').scrollIntoView({ block: 'nearest' }); return; }
   send({ type: 'save_settings', config: readSettings() });
 };
 // the context window belongs to the model: ask the server when another one is chosen
@@ -2453,7 +2908,7 @@ function showContext(c) {
   const num = n => Number(n).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
   let s = c.tokens ? t('Server context window: {0} tokens ({1}).', num(c.tokens), c.source) : t('The model supports up to {0} tokens ({1}).', num(c.maximum), c.source);
   if (c.note) s += ' ' + c.note;
-  if (c.setting && $('DetectContextWindow').checked) { $('ContextWindowTokens').value = c.setting; showLimits(); s += ' ' + t('Context Window set to {0}: click Save to keep it.', num(c.setting)); }
+  if (c.setting && $('DetectContextWindow').checked) { $('ContextWindowTokens').value = c.setting; showLimits(); updateSettingMarkers(); s += ' ' + t('Context Window set to {0}: click Save to keep it.', num(c.setting)); }
   box.textContent = s;
 }
 $('btnTest').onclick = () => { $('testResult').textContent = t('Testing…'); $('testResult').style.color = ''; send({ type: 'test_connection', config: readSettings() }); };
@@ -2485,7 +2940,7 @@ function onHost(m) {
       prompts = m.prompts || []; promptIdx = prompts.length;
       guardState = m.guard; lastUsage = m.usage;
       setLang(m.lang);
-      if (m.needsSetup) { openSettings(m.config); $('testResult').textContent = t('Please configure your LLM server first.'); }
+      if (m.needsSetup) { openSettings(m.config, m.defaults, 'model'); $('testResult').textContent = t('Please configure your LLM server first.'); }
       break;
     case 'theme': document.body.classList.toggle('dark', !!m.dark); break;
     case 'context': $('ctx').textContent = m.text; $('ctx').title = m.text; if ('window' in m) setWindow(m.window); if ('target' in m) setTarget(m.target); break;
@@ -2525,6 +2980,7 @@ function onHost(m) {
     case 'selection': setSelection(m.sel || null); break;
     case 'tool_end': toolEnd(m); break;
     case 'approval': approval(m); break;
+    case 'approval_auto': approvalAuto(m); break;
     case 'approval_done': finishApproval(m.id, m.text, m.ok); break;
     case 'approval_cancel': finishApproval(m.id, 'Cancelled', false); break;
     case 'question': question(m); break;
@@ -2538,7 +2994,7 @@ function onHost(m) {
     case 'error': error(m.text); break;
     case 'info': info(m.markdown); break;
     case 'busy': setBusy(m.value); break;
-    case 'settings': if (m.defaultPrompt) defaultPrompt = m.defaultPrompt; openSettings(m.config); break;
+    case 'settings': if (m.defaultPrompt) defaultPrompt = m.defaultPrompt; openSettings(m.config, m.defaults); break;
     case 'rules_info': $('rulesInfo').textContent = m.text + '\n' + t('Plug-in rules folder: {0}', m.pluginDir); break;
     case 'rules_path': $('CompanyRulesPath').value = m.path; break;
     case 'rules_file':

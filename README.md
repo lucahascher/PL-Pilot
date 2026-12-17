@@ -147,7 +147,8 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
 
 - **Chat:** *PL-Pilot → Chat*. The chat window follows PL/SQL Developer's color theme mode (*Preferences → User
   Interface → Appearance*): Light or Dark, and in its default mode *Auto* the Windows app mode, like the IDE itself.
-  While a request is prepared, the status line says what the plug-in does (e.g. *Reading the @-mentioned objects from
+  *Settings → Appearance → Size* makes the window's text and buttons larger or smaller (110 % by default; Ctrl + mouse
+  wheel changes it until the window is opened again). While a request is prepared, the status line says what the plug-in does (e.g. *Reading the @-mentioned objects from
   the database*); *Waiting for the model* only means the model.
 - **Ask about code:** select code and use *Ask about Selection*, or right-click in an editor → *Ask PL/Pilot*;
   right-click an object in the Object Browser → *Ask PL/Pilot about this object*.
@@ -206,6 +207,8 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
   helpers) take a `timeout_seconds` the agent sets from the runtime it expects; otherwise *Settings → Agent → Tool
   Timeout* applies (60 s by default; a helper agent gets *Longest Tool Timeout*). Waiting for your approval does not
   count, and a query Oracle estimates longer than its timeout is not started.
+- **Skip a slow step:** a tool call that runs for more than a few seconds shows *Skip* on its line. It ends only that
+  call; the agent is told and goes on without its result (or finds a cheaper way), while *Stop* ends the whole request.
 - **Where it writes:** while the model writes a tool call, the status line shows its target (file, editor window,
   object, statement) and the size so far; files the agent created or changed that are not open in PL/SQL Developer
   are listed at the end of its answer with *Open*.
@@ -221,7 +224,9 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
   needs. After 10 model turns in a row that only looked things up, the agent gets a note to check what is still
   missing and act (shown as a notice in the chat).
 - **Longer tasks:** the agent keeps a task list above the input and continues by itself while tasks are
-  open; `run_subtask` lets helper agents research in parallel with their own context.
+  open, as long as it makes progress – stop it any time. *Settings → Agent → Advanced → Limit Automatic
+  Continuations* caps it per request (off by default). `run_subtask` lets helper agents research in parallel with
+  their own context.
 - **Code blocks** in answers: copy, insert at the cursor, replace the selection or open in a new SQL window.
 - **History:** chats are saved (if enabled) and can be reopened; ↑ / ↓ recall previous prompts.
 
@@ -270,7 +275,9 @@ changes it in the background (`IDE_SelectWindow`) and your window stays in front
 **Approvals.** Every change — editor edits, file writes, compiling, executing statements — is shown as a
 card with the SQL or a diff: *Allow*, *Always Allow* (this kind of change, for this chat), *Reject* with
 optional feedback, or *Open Diff* in PL/SQL Developer's difference viewer. Cards never take the keyboard
-focus and ignore input for their first moment, so typing cannot approve them by accident.
+focus and ignore input for their first moment, so typing cannot approve them by accident. A change allowed
+without asking (*Always Allow*, or an *Auto approve* setting) still gets its card with the diff or statement,
+marked "Allowed automatically", so you can follow what each step changes.
 
 **Approvals belong to the connection they were shown for.** If PL/SQL Developer switches the connection while a
 database approval card is open, the card is withdrawn and the agent is told why. A database change is pinned to the
@@ -342,7 +349,13 @@ database account. See [SECURITY.md](SECURITY.md) for the full model and how to r
 
 ## Configuration
 
-Most settings are self-explanatory in the settings page; a few worth knowing:
+The settings open on an overview: one line per section (model, approvals, database, instructions, agent,
+memory, external tools, local data, appearance, team) with what is set there. A section shows the settings most
+people change; the rest are folded under *Advanced*. The search box at the top finds a setting in any section,
+also in the folded parts and the longer explanations behind *More*. A blue bar marks a setting that differs from
+its default – the built-in one or the team's `settings.json` – and *Reset* puts the default back.
+
+Most settings are self-explanatory there; a few worth knowing:
 
 - **Instructions & rules** are added to the system prompt in this order: the editable **base prompt**,
   the list of **skills**, **company rules** (every `*.md` in `PlugIns\PlsqlDevAgent\rules\` plus a file or folder you configure,
@@ -431,7 +444,8 @@ Most settings are self-explanatory in the settings page; a few worth knowing:
   the **access token**: enter only the token, it is sent as `Authorization: Bearer <token>`. Other HTTP headers
   (e.g. `X-Api-Key: …`) go into the field below it; both are stored encrypted. *Test* connects and lists the tools; set each
   one to *Read*, *Changes data* or *Off*. On a server you add, every tool starts *Off* and the server's own hint
-  (read-only or changes data) is shown next to it; switch on only what the agent may use. (Servers of the team
+  (read-only or changes data) is shown next to it; switch on only what the agent may use. Long tool lists fold away
+  behind the arrow next to the tool count (e.g. *23 tools · 5 read, 3 change data, 15 off*). (Servers of the team
   configuration and servers added before 0.10.0 keep following the server's hints for tools without a mode.) The plug-in
   starts no programs, so servers that only speak stdio have to run somewhere as an HTTP service. The timeout
   per call is 300 s by default, for servers that run an LLM themselves; their progress messages appear under
@@ -560,7 +574,9 @@ code page (1252 includes ä ö ü ß € „“ – …) everywhere. Common symb
 
 - Windows only, PL/SQL Developer 64 bit only; developed and tested with version 17.
 - Text that the ANSI code page cannot represent (see above) cannot be written to the editor or database.
-- A statement already running in the database cannot be interrupted; *Stop* stops waiting for it.
+- A statement already running in the database cannot be interrupted; *Stop* and *Skip* stop waiting for it, and the
+  agent's next database access waits until it has finished. The notice then names the agent's session, so a user with
+  the ALTER SYSTEM privilege can stop just that statement: `ALTER SYSTEM CANCEL SQL '<sid>, <serial#>';`.
 - With *Separate session* off (or in PL/SQL Developer's single-session mode) the agent shares your session
   and its SQL runs on the IDE main thread: PL/SQL Developer does not react while a statement runs (helper agents
   can keep it busy for long). PL/Pilot says so once in the chat; between statements the IDE now gets to handle

@@ -58,6 +58,12 @@ namespace PlsqlDevAgent.Ide
         bool IsExecutingSql { get; }
 
         /// <summary>
+        /// The agent's own database session as "SID, SERIAL#" – what a user with the ALTER SYSTEM privilege needs to stop
+        /// a statement that keeps running in it; null if unknown or the agent has no session of its own.
+        /// </summary>
+        string SessionSidSerial { get; }
+
+        /// <summary>
         /// Id of the open transaction in the agent's database session (uncommitted changes), null if there is none.
         /// Checked after every statement the agent executes.
         /// </summary>

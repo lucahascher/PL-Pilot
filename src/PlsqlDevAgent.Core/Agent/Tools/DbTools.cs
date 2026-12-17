@@ -707,29 +707,73 @@ namespace PlsqlDevAgent.Agent.Tools
     {
         public override string Name => "search_source";
         public override string Description =>
-            "Searches PL/SQL source code in the database (ALL_SOURCE) for a text, case-insensitive. Returns matching " +
-            "lines with object name and line number. Good for finding usages of a table, column or procedure. To read the " +
-            "code around a match, call get_object_source with start_line / end_line covering the whole subprogram.";
+            "Searches PL/SQL source code in the database (ALL_SOURCE) for a text, case-insensitive: in the current schema, in " +
+            "all schemas (owner '*') or only in the objects you name (name). Returns matching lines with object name and line " +
+            "number. Good for finding usages of a table, column or procedure, and – with name – for finding where a known, " +
+            "large unit uses something without reading all of it. To read the code around a match, call get_object_source " +
+            "with start_line / end_line covering the whole subprogram.";
         public override JObject Parameters => Schema(
             Req("text", "string", "Text to search for (plain text, not a pattern)."),
+            Opt("name", "string", "Search only in these objects: a name (OWNER.NAME allowed) or several separated by commas. " +
+                "A package means its spec and body. Names without owner are looked up in owner (default the current schema)."),
             Opt("owner", "string", "Schema to search; default the current schema; '*' for all accessible schemas."),
             Opt("object_type", "string", "Restrict to PACKAGE BODY, PROCEDURE, TRIGGER, …"),
             Opt("max_rows", "integer", "Default 100."));
-        public override string Summarize(JObject args) => "\"" + Str(args, "text") + "\"";
+
+        public override string Summarize(JObject args)
+        {
+            var names = Names(args);
+            return "\"" + Str(args, "text") + "\"" + (names.Count > 0 ? " in " + string.Join(", ", names) : Str(args, "owner") == "*" ? " in all schemas" : "");
+        }
+
+        /// <summary>The objects of the parameter name: one, several separated by commas, or a JSON array.</summary>
+        private static List<string> Names(JObject args)
+        {
+            var token = args?["name"];
+            IEnumerable<string> raw = token is JArray list ? list.Select(t => (string)t) : ((string)token ?? "").Split(',');
+            return raw.Select(s => (s ?? "").Trim()).Where(s => s.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+        }
 
         public override Task<string> ExecuteAsync(JObject args, ToolContext ctx)
         {
             var text = ReqStr(args, "text").ToUpperInvariant().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
             var owner = Str(args, "owner");
+            var names = Names(args);
+            // the schema condition of a name (its own owner, else the parameter owner) or of the whole search
+            string OwnerIs(string own) => own != null ? "owner = " + Lit(own)
+                : owner == "*" ? "owner not in (" + Db.SystemOwnersSql + ")"
+                : "owner = " + Lit(owner == null ? ctx.CurrentSchema : Ident(owner));
+            // only the named objects: Oracle then reads just their source (not the whole schema's)
+            string InObjects(IEnumerable<string> list, string nameColumn) => "(" + string.Join(" or ", list.Select(full =>
+            {
+                SplitName(full, out var own, out var n);
+                return $"({OwnerIs(own)} and {nameColumn} = {Lit(n)})";
+            })) + ")";
             var sql = new StringBuilder("select owner, name, type, line, trim(text) text from all_source where upper(text) like ")
                 .Append(Lit("%" + text + "%")).Append(" escape '\\'");
-            if (owner != "*") sql.Append(" and owner = ").Append(Lit(owner == null ? ctx.CurrentSchema : Ident(owner)));
-            else sql.Append(" and owner not in (").Append(Db.SystemOwnersSql).Append(")");
+            sql.Append(" and ").Append(names.Count > 0 ? InObjects(names, "name") : OwnerIs(null));
             var type = Str(args, "object_type");
             if (!string.IsNullOrWhiteSpace(type)) sql.Append(" and type = ").Append(Lit(type.Trim().ToUpperInvariant()));
             sql.Append(" order by owner, name, type, line");
             var r = ctx.Ide.Query(sql.ToString(), Math.Min(Int(args, "max_rows", 100), 500));
-            if (r.Rows.Count == 0) return Task.FromResult("No matches.");
+
+            // named objects without a match: is there no such line, or no such object? (one query, only then)
+            string note = "";
+            var hit = new HashSet<string>(r.Rows.Select(row => row[1]), StringComparer.Ordinal);
+            var withoutHit = names.Where(full => { SplitName(full, out _, out var n); return !hit.Contains(n); }).ToList();
+            if (withoutHit.Count > 0 && !r.Truncated) // a cut result may hold their lines further down
+            {
+                var found = ctx.Ide.Query("select distinct owner, object_name from all_objects where " + InObjects(withoutHit, "object_name") +
+                                          " and object_type in ('PACKAGE', 'PACKAGE BODY', 'PROCEDURE', 'FUNCTION', 'TRIGGER', 'TYPE', 'TYPE BODY', 'JAVA SOURCE')", 50);
+                var existing = new HashSet<string>(found.Rows.Select(row => row[1]), StringComparer.Ordinal);
+                var missing = withoutHit.Where(full => { SplitName(full, out _, out var n); return !existing.Contains(n); }).ToList();
+                if (existing.Count > 0) note += "No matches in " + string.Join(", ", found.Rows.Select(row => row[0] + "." + row[1]).Distinct()) + ". ";
+                if (missing.Count > 0)
+                    note += "No PL/SQL object " + string.Join(", ", missing.Select(m => m.ToUpperInvariant())) + " found" +
+                            (owner == "*" ? "" : " in " + (owner == null ? ctx.CurrentSchema : Ident(owner))) + " (check the name with list_objects). ";
+                note = note.TrimEnd();
+            }
+            if (r.Rows.Count == 0) return Task.FromResult(note.Length > 0 ? note : "No matches.");
             var sb = new StringBuilder();
             foreach (var row in r.Rows)
             {
@@ -737,7 +781,8 @@ namespace PlsqlDevAgent.Agent.Tools
                 if (line.Length > 400) line = line.Substring(0, 400) + "…";
                 sb.Append($"{row[0]}.{row[1]} ({row[2]}) line {row[3]}: {line}\n");
             }
-            if (r.Truncated) sb.Append("... more matches exist; narrow the search (owner, object_type) or raise max_rows.\n");
+            if (r.Truncated) sb.Append("... more matches exist; narrow the search (name, owner, object_type) or raise max_rows.\n");
+            if (note.Length > 0) sb.Append(note).Append('\n');
             return Task.FromResult(Db.Truncate(sb.ToString(), ctx.Config.ToolOutputLimit));
         }
     }
@@ -884,26 +929,24 @@ namespace PlsqlDevAgent.Agent.Tools
             localNote = localNote ?? UnsavedFileNote(localFile, source);
 
             var sensitive = parts.Select(SensitiveUnitReason).FirstOrDefault(r => r != null);
-            if (!ctx.Config.AutoApproveSql || sensitive != null)
+            // units that already exist are shown as a diff against the database: a long unit in full would fill the chat.
+            // Also with "Auto Approve SQL": the card then shows what the step changed, without buttons
+            var (diff, current, proposed) = DiffAgainstDatabase(ctx, parts);
+            var title = L.T("Compile into database ({0}): {1}", ctx.Ide.GetContext().ConnectionLabel, SummarizeSource(source));
+            var approval = await ctx.ApproveAsync(new ApprovalRequest
             {
-                // units that already exist are shown as a diff against the database: a long unit in full would fill the chat
-                var (diff, current, proposed) = DiffAgainstDatabase(ctx, parts);
-                var title = L.T("Compile into database ({0}): {1}", ctx.Ide.GetContext().ConnectionLabel, SummarizeSource(source));
-                var approval = await ctx.ApproveAsync(new ApprovalRequest
-                {
-                    Category = sensitive != null ? "sql-destructive" : "sql",
-                    Title = title,
-                    Detail = diff == null ? source.Replace("\r\n", "\n") : null,
-                    Diff = diff,
-                    DiffLeftCaption = diff == null ? null : L.T("{0} (database)", SummarizeSource(source)),
-                    DiffLeftText = current,
-                    DiffRightCaption = diff == null ? null : L.T("{0} (proposed)", SummarizeSource(source)),
-                    DiffRightText = proposed,
-                    Warning = sensitive != null ? L.T(sensitive) : null,
-                    AlwaysAsk = sensitive != null,
-                });
-                if (!approval.Approved) return approval.RejectionMessage;
-            }
+                Category = sensitive != null ? "sql-destructive" : "sql",
+                Title = title,
+                Detail = diff == null ? source.Replace("\r\n", "\n") : null,
+                Diff = diff,
+                DiffLeftCaption = diff == null ? null : L.T("{0} (database)", SummarizeSource(source)),
+                DiffLeftText = current,
+                DiffRightCaption = diff == null ? null : L.T("{0} (proposed)", SummarizeSource(source)),
+                DiffRightText = proposed,
+                Warning = sensitive != null ? L.T(sensitive) : null,
+                AlwaysAsk = sensitive != null,
+            }, ctx.Config.AutoApproveSql && sensitive == null);
+            if (!approval.Approved) return approval.RejectionMessage;
 
             var result = Compile(ctx, parts, "compile", Bool(args, "keep_settings", true));
             return localNote == null ? result : result.TrimEnd() + "\n\n" + localNote;
@@ -1145,22 +1188,19 @@ namespace PlsqlDevAgent.Agent.Tools
 
             var unit = $"{unitType} {obj.Owner}.{obj.Name}";
             var sensitive = SensitiveUnitReason(after);
-            if (!ctx.Config.AutoApproveSql || sensitive != null)
+            var approval = await ctx.ApproveAsync(new ApprovalRequest
             {
-                var approval = await ctx.ApproveAsync(new ApprovalRequest
-                {
-                    Category = sensitive != null ? "sql-destructive" : "sql",
-                    Title = L.T("Change in database ({0}): {1}", ctx.Ide.GetContext().ConnectionLabel, unit),
-                    Diff = LineDiff.Unified(before, after),
-                    DiffLeftCaption = L.T("{0} (database)", unit),
-                    DiffLeftText = before,
-                    DiffRightCaption = L.T("{0} (proposed)", unit),
-                    DiffRightText = after,
-                    Warning = sensitive != null ? L.T(sensitive) : null,
-                    AlwaysAsk = sensitive != null,
-                });
-                if (!approval.Approved) return approval.RejectionMessage;
-            }
+                Category = sensitive != null ? "sql-destructive" : "sql",
+                Title = L.T("Change in database ({0}): {1}", ctx.Ide.GetContext().ConnectionLabel, unit),
+                Diff = LineDiff.Unified(before, after),
+                DiffLeftCaption = L.T("{0} (database)", unit),
+                DiffLeftText = before,
+                DiffRightCaption = L.T("{0} (proposed)", unit),
+                DiffRightText = after,
+                Warning = sensitive != null ? L.T(sensitive) : null,
+                AlwaysAsk = sensitive != null,
+            }, ctx.Config.AutoApproveSql && sensitive == null);
+            if (!approval.Approved) return approval.RejectionMessage;
 
             var result = CompilePlsqlTool.Compile(ctx, new List<string> { after }, ToolName, Bool(args, "keep_settings", true));
             var diff = Db.Truncate(LineDiff.Unified(before, after, 1), 6000);
@@ -1212,19 +1252,16 @@ namespace PlsqlDevAgent.Agent.Tools
             if (readOnlyQuery) return await QueryRunner.RunAsync(ctx, sql, Math.Min(50, ctx.Config.MaxQueryRows)).ConfigureAwait(false);
             var sensitive = SensitiveReason(sql);
 
-            if (!readOnlyQuery && (!ctx.Config.AutoApproveSql || sensitive != null))
+            var purpose = Str(args, "purpose");
+            var approval = await ctx.ApproveAsync(new ApprovalRequest
             {
-                var purpose = Str(args, "purpose");
-                var approval = await ctx.ApproveAsync(new ApprovalRequest
-                {
-                    Category = sensitive != null ? "sql-destructive" : "sql",
-                    Title = L.T("Execute in database ({0})", ctx.Ide.GetContext().ConnectionLabel) + (string.IsNullOrWhiteSpace(purpose) ? "" : ": " + purpose),
-                    Detail = sql.Replace("\r\n", "\n"),
-                    Warning = sensitive != null ? L.T(sensitive) : null,
-                    AlwaysAsk = sensitive != null,
-                });
-                if (!approval.Approved) return approval.RejectionMessage;
-            }
+                Category = sensitive != null ? "sql-destructive" : "sql",
+                Title = L.T("Execute in database ({0})", ctx.Ide.GetContext().ConnectionLabel) + (string.IsNullOrWhiteSpace(purpose) ? "" : ": " + purpose),
+                Detail = sql.Replace("\r\n", "\n"),
+                Warning = sensitive != null ? L.T(sensitive) : null,
+                AlwaysAsk = sensitive != null,
+            }, ctx.Config.AutoApproveSql && sensitive == null);
+            if (!approval.Approved) return approval.RejectionMessage;
 
             bool mayChangeSession = (returnsRows && !readOnlyQuery) || MayChangeSession(sql, kw);
             try

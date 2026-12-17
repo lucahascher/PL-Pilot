@@ -95,6 +95,16 @@ namespace PlsqlDevAgent.Agent.Tools
             "Do not repeat it unchanged: make it cheaper (selective filters, fewer rows, objects or schemas; check explain_plan " +
             $"first), or – if the full result is needed and worth the wait – ask the user, then call it with a larger {ParameterName} " +
             $"(at most {MaxSeconds(cfg)}).";
+
+        /// <summary>For the model: the user skipped its call (the Skip button on the running step).</summary>
+        public static string SkippedMessage(string toolName, bool statementStillRunning) =>
+            $"Skipped – the user stopped waiting for {toolName} (it took too long for them); its result is not available. " +
+            (statementStillRunning
+                ? "Its database statement keeps running in your session until Oracle finishes it (a plug-in cannot interrupt it), " +
+                  "and your next database call waits for it. "
+                : "It may still finish in the background. ") +
+            "Do not repeat it unchanged. Go on without its result if you can, or get what you need in a cheaper way (selective " +
+            "filters, fewer rows, objects or schemas); if you cannot do without it, ask the user.";
     }
 
     /// <summary>
@@ -107,6 +117,8 @@ namespace PlsqlDevAgent.Agent.Tools
         private readonly CancellationToken _outer;
         private readonly CancellationTokenSource _timeout;
         private readonly CancellationTokenSource _linked;
+        /// <summary>The user's Skip button: stops waiting for this call only, the request goes on.</summary>
+        private readonly CancellationTokenSource _skip = new CancellationTokenSource();
         private readonly TimeSpan _limit;
         private readonly Stopwatch _running = new Stopwatch();
         private readonly object _lock = new object();
@@ -118,21 +130,38 @@ namespace PlsqlDevAgent.Agent.Tools
         {
             _outer = outer;
             Seconds = seconds;
-            if (seconds <= 0) return;
+            if (seconds <= 0)
+            {
+                _linked = CancellationTokenSource.CreateLinkedTokenSource(outer, _skip.Token);
+                return;
+            }
             _limit = TimeSpan.FromSeconds(seconds);
             _timeout = new CancellationTokenSource();
-            _linked = CancellationTokenSource.CreateLinkedTokenSource(outer, _timeout.Token);
+            _linked = CancellationTokenSource.CreateLinkedTokenSource(outer, _timeout.Token, _skip.Token);
             _running.Start();
             _timeout.CancelAfter(_limit);
         }
 
         public int Seconds { get; }
 
-        /// <summary>Cancelled by the request (Stop) or the timeout.</summary>
-        public CancellationToken Token => _linked?.Token ?? _outer;
+        /// <summary>Cancelled by the request (Stop), the timeout or the user's Skip.</summary>
+        public CancellationToken Token => _linked.Token;
 
-        /// <summary>The call ran out of time (not stopped by the user).</summary>
-        public bool TimedOut => _timeout != null && _timeout.IsCancellationRequested && !_outer.IsCancellationRequested;
+        /// <summary>The call ran out of time (not stopped or skipped by the user).</summary>
+        public bool TimedOut => _timeout != null && _timeout.IsCancellationRequested && !_outer.IsCancellationRequested && !Skipped;
+
+        /// <summary>The user skipped the call (not the whole request).</summary>
+        public bool Skipped => _skip.IsCancellationRequested && !_outer.IsCancellationRequested;
+
+        /// <summary>Stops waiting for the call (the Skip button); a no-op once the call has ended.</summary>
+        public void Skip()
+        {
+            lock (_lock)
+            {
+                if (_disposed) return;
+                _skip.Cancel();
+            }
+        }
 
         /// <summary>Time the call has used so far (without the pauses).</summary>
         public TimeSpan Elapsed => _running.Elapsed;
@@ -170,8 +199,8 @@ namespace PlsqlDevAgent.Agent.Tools
 
         /// <summary>
         /// Runs the tool on a pool thread; its database calls use <see cref="Token"/> and wait without their own limit (the
-        /// timer decides). Throws <see cref="OperationCanceledException"/> when the time is up, also when the tool blocks
-        /// without looking at the token; the tool may then still finish in the background.
+        /// timer decides). Throws <see cref="OperationCanceledException"/> when the time is up or the user skips the call,
+        /// also when the tool blocks without looking at the token; the tool may then still finish in the background.
         /// </summary>
         public async Task<string> RunAsync(Func<Task<string>> work)
         {
@@ -183,16 +212,15 @@ namespace PlsqlDevAgent.Agent.Tools
                 if (limited) IdeCancellation.WaitLimit = Timeout.InfiniteTimeSpan; // the timer is the limit, without the pauses
                 return work();
             });
-            if (!limited) return await task.ConfigureAwait(false);
-
-            var expired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            using (_timeout.Token.Register(() => expired.TrySetResult(true)))
+            var stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (_skip.Token.Register(() => stopped.TrySetResult(true)))
+            using (limited ? _timeout.Token.Register(() => stopped.TrySetResult(true)) : default(CancellationTokenRegistration))
             {
-                if (await Task.WhenAny(task, expired.Task).ConfigureAwait(false) != task)
+                if (await Task.WhenAny(task, stopped.Task).ConfigureAwait(false) != task)
                 {
                     // a tool that does not look at the token (e.g. blocked on the IDE's main thread): it is left to finish alone
                     _ = task.ContinueWith(t => { var _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
-                    throw new OperationCanceledException("The tool call timed out.");
+                    throw new OperationCanceledException(Skipped ? "The user skipped the tool call." : "The tool call timed out.");
                 }
             }
             // a call that finished returns its result, even if the time ran out at that moment: reporting a timeout for a
@@ -203,8 +231,9 @@ namespace PlsqlDevAgent.Agent.Tools
         public void Dispose()
         {
             lock (_lock) _disposed = true;
-            _linked?.Dispose();
+            _linked.Dispose();
             _timeout?.Dispose();
+            _skip.Dispose();
         }
     }
 }

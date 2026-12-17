@@ -117,10 +117,18 @@ namespace PlsqlDevAgent.Harness
         /// <summary>Oracle's runtime estimate the simulated EXPLAIN PLAN returns (seconds).</summary>
         public volatile int EstimateSeconds = 1;
 
+        /// <summary>
+        /// The database's EMP_API body when it should differ from the editor (screenshots: the compile card shows the
+        /// change against the database, as in the real IDE); null = the editor text.
+        /// </summary>
+        public static volatile string DatabaseSource;
+
+        private string SourceText() => DatabaseSource ?? MainThread.Invoke(() => _form.Editor.Text);
+
         /// <summary>The lines of the simulated EMP_API body (the editor text), each with its line feed.</summary>
         private List<string> SourceLines()
         {
-            var text = MainThread.Invoke(() => _form.Editor.Text);
+            var text = SourceText();
             text = System.Text.RegularExpressions.Regex.Replace(text, "^create or replace ", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             return text.Replace("\r\n", "\n").TrimEnd('\n').Split('\n').Select(l => l + "\n").ToList();
         }
@@ -132,7 +140,13 @@ namespace PlsqlDevAgent.Harness
             var r = new QueryResult();
             var s = sql.ToUpperInvariant().Replace("DBA_", "ALL_"); // same canned answers with the DBA views setting
             if (s.Contains("PDA_SLOW")) System.Threading.Thread.Sleep(1300); // a slow query of the model
-            if (s.Contains("PDA_HANG")) System.Threading.Thread.Sleep(8000); // longer than its timeout (blocks like SQL on the IDE's main thread)
+            if (s.Contains("PDA_HANG"))
+            {
+                // longer than its timeout (blocks like SQL on the IDE's main thread); meanwhile it counts as still executing
+                System.Threading.Interlocked.Increment(ref _executing);
+                try { System.Threading.Thread.Sleep(8000); }
+                finally { System.Threading.Interlocked.Decrement(ref _executing); }
+            }
             if (s.Contains("PRODUCT_COMPONENT_VERSION"))
             {
                 r.Columns.AddRange(new[] { "PRODUCT", "VERSION_FULL" });
@@ -206,10 +220,22 @@ namespace PlsqlDevAgent.Harness
                     if (System.Text.RegularExpressions.Regex.IsMatch(lines[i - 1], @"^\s*(procedure|function)\s", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                         r.Rows.Add(new[] { i.ToString(), lines[i - 1] });
             }
+            // search_source limited to objects (name): the lines of EMP_API (the editor text) that contain the text
+            else if (s.Contains("FROM ALL_SOURCE WHERE UPPER(TEXT) LIKE") && s.Contains(" AND NAME = "))
+            {
+                r.Columns.AddRange(new[] { "OWNER", "NAME", "TYPE", "LINE", "TEXT" });
+                var like = System.Text.RegularExpressions.Regex.Match(s, @"LIKE '%(.*?)%' ESCAPE").Groups[1].Value.Replace("\\_", "_").Replace("\\%", "%").Replace("\\\\", "\\");
+                if (s.Contains("NAME = 'EMP_API'"))
+                {
+                    var lines = SourceLines();
+                    for (int i = 0; i < lines.Count; i++)
+                        if (lines[i].ToUpperInvariant().Contains(like)) r.Rows.Add(new[] { "SCOTT", "EMP_API", "PACKAGE BODY", (i + 1).ToString(), lines[i].Trim() });
+                }
+            }
             else if (s.Contains("FROM ALL_SOURCE") && s.Contains("'EMP_API'") && !s.Contains("UPPER(TEXT)"))
             {
                 r.Columns.Add("TEXT");
-                var text = MainThread.Invoke(() => _form.Editor.Text);
+                var text = SourceText();
                 text = System.Text.RegularExpressions.Regex.Replace(text, "^create or replace ", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 foreach (var line in text.Replace("\r\n", "\n").Split('\n')) r.Rows.Add(new[] { line + "\n" });
             }
@@ -266,7 +292,9 @@ namespace PlsqlDevAgent.Harness
             return new ExecResult { ErrorCode = 0, DbmsOutput = "" };
         }
 
-        public bool IsExecutingSql => false;
+        private int _executing;
+        public bool IsExecutingSql => System.Threading.Volatile.Read(ref _executing) > 0;
+        public string SessionSidSerial => "123, 45678";
         private string _transaction;
         public string PendingTransaction => _transaction;
         public event Action TransactionChanged;

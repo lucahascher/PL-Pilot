@@ -97,16 +97,13 @@ namespace PlsqlDevAgent.Agent.Tools
                 $"begin\n  {ut.Q("ut.run")}(a_path => {Lit(path)}, a_reporter => {ut.Q("ut_coverage_cobertura_reporter")}(),\n" +
                 $"    a_include_objects => {ut.Q("ut_varchar2_list")}({string.Join(", ", coverage.Select(Lit))}));\nend;";
 
-            if (!ctx.Config.AutoApproveSql)
+            var approval = await ctx.ApproveAsync(new ApprovalRequest
             {
-                var approval = await ctx.ApproveAsync(new ApprovalRequest
-                {
-                    Category = "test",
-                    Title = L.T("Run unit tests ({0}): {1}", ctx.Ide.GetContext().ConnectionLabel, path),
-                    Detail = run + (coverageRun == null ? "" : "\n/\n" + coverageRun),
-                });
-                if (!approval.Approved) return approval.RejectionMessage;
-            }
+                Category = "test",
+                Title = L.T("Run unit tests ({0}): {1}", ctx.Ide.GetContext().ConnectionLabel, path),
+                Detail = run + (coverageRun == null ? "" : "\n/\n" + coverageRun),
+            }, ctx.Config.AutoApproveSql);
+            if (!approval.Approved) return approval.RejectionMessage;
 
             ExecResult res;
             // utPLSQL runs the tests' PL/SQL in the agent's session: it may change the session (current schema …)

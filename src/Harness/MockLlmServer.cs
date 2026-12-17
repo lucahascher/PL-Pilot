@@ -203,6 +203,13 @@ namespace PlsqlDevAgent.Harness
                 return Final("Ich lösche die Duplikate und behalte jeweils die kleinste ID.\n\n```sql\ndelete from t where id not in (select min(id) from t group by email)\n```\n\nSoll ich diese Löschung durchführen?");
             }
 
+            // a model that answers every nudge by doing its look-up again and asking again: nudged once, then the request ends
+            if (request.Contains("PERMREPEAT"))
+            {
+                if (role == "tool") return Final("Die Abfrage ist vorbereitet.\n\nSoll ich diese Löschung durchführen?");
+                return ToolCall("pr_" + messages.Count, "get_ide_context", new JObject());
+            }
+
             // a question written into the answer while tasks are open: the nudge asks for ask_user; the answer completes the tasks
             if (request.Contains("ASKTEXT"))
             {
@@ -282,7 +289,7 @@ namespace PlsqlDevAgent.Harness
                     default:
                         return Final("**Done.** `list_emps` now reads only the column it prints, in a stable order:\n\n" +
                                      "```sql\nfor r in (select e.ename\n            from emp e\n           where e.deptno = p_deptno\n           order by e.ename) loop\n```\n\n" +
-                                     "The package body **compiled without errors**. An index on `EMP(DEPTNO)` would help as well once the table grows. Shall I create it?");
+                                     "The package body **compiled without errors**. Once the table grows, an index on `EMP(DEPTNO)` would help as well.");
                 }
             }
 
@@ -323,6 +330,18 @@ namespace PlsqlDevAgent.Harness
                 var order = messages.OfType<JObject>().Where(m => (string)m["role"] == "tool")
                     .Select(m => System.Text.RegularExpressions.Regex.Match((string)m["content"] ?? "", @"Findings for (\w)").Groups[1].Value);
                 return Final("Parallel reports in order: " + string.Join(",", order) + ". " + string.Join(" ", Enumerable.Repeat("More text to stream.", 40)));
+            }
+
+            // needs seven automatic continuations: after each nudge one step (a tool call, so progress), then it stops with
+            // open tasks again; after the seventh it ticks the tasks off and finishes
+            if (request.Contains("MANYCONTINUES"))
+            {
+                int nudges = messages.OfType<JObject>().SkipWhile(m => !((string)m["content"] ?? "").Contains("MANYCONTINUES"))
+                    .Count(m => (string)m["role"] == "user" && ((string)m["content"] ?? "").StartsWith("[auto-continue]"));
+                if (role == "tool") return nudges >= 7 ? Final("All steps finished.") : Final("Step " + nudges + " done, more to do.");
+                if (nudges == 0) return ToolCall("mc_0", "update_tasks", Tasks("in_progress|Step 1", "pending|Step 2"));
+                return nudges >= 7 ? ToolCall("mc_" + nudges, "update_tasks", Tasks("completed|Step 1", "completed|Step 2"))
+                    : ToolCall("mc_" + nudges, "get_ide_context", new JObject());
             }
 
             if (request.Contains("LONGTASK"))

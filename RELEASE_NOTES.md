@@ -1,5 +1,73 @@
 # PL/Pilot – Release Notes
 
+## 0.13.0 – 2026-12-17
+
+### New
+
+- **Long MCP tool lists fold away.** In the settings, the tools of an MCP server are folded behind an arrow; the line
+  next to it counts them and their modes (e.g. "23 tools · 5 read, 3 change data, 15 off"), and a click shows the
+  list. After *Test* of a server you just added, the list opens by itself, because all its tools still have to be
+  switched on.
+- **The website and the README show the current version.** The website's feature list was from 0.8.0: it now also
+  covers the project files, steering the agent while it works and its questions, the memory, the choice of MCP tools,
+  approvals bound to their connection, the read-only mode without an own session and the SBOM; the screenshots are new
+  (logo, step buttons, the compile card's diff against the database).
+- **Changes allowed without asking stay visible.** After *Always Allow* – or with one of the *Auto Approve* settings –
+  a step's change used to run without a card, so the chat only showed the tool line and what each step changed was
+  hard to follow. Now such a change still gets its card with the diff (or the statement, or the new file), without
+  buttons and marked "Allowed automatically" with the reason (*Always Allow* in this chat, or the setting). Long diffs
+  scroll inside the card; *Revert …* and *Undo from here* work as before. Saved chats show the cards again.
+- **A larger chat window.** *Settings → Appearance → Size* zooms the whole window (100, 110, 125 or 150 %); the
+  default is now 110 %, and the buttons at the top are a little larger as well. Ctrl + mouse wheel still zooms until
+  the window is opened again.
+- **Settings you can find your way around in.** The settings were one long page of nearly 60 entries, where a single
+  one was easy to miss. They now open on an overview: one line per section – Model, Approvals & Safety, Database,
+  Instructions & Rules, Agent, Memory, External Tools, Local Data, Appearance, Team Settings – with what is set there
+  (e.g. "Every change asks first · protected: \*PROD\*"). A section shows the settings most people change; the rest
+  are folded under *Advanced*, whose line counts the changed ones inside. Long descriptions are one sentence, with the
+  rest behind *More*. Settings that only matter while another one is on sit indented under it and are greyed out
+  while it is off. A search box finds a setting in every section, also under *Advanced* and in the texts behind
+  *More*. A blue bar marks every setting that differs from its default – the built-in one, or the team's
+  `settings.json` – and *Reset* next to its name puts the default back. The database settings now have their own
+  section, and the three *Auto Approve* settings are together at the top of *Approvals & Safety*.
+- **Skip a step that takes too long.** A tool call that runs for more than a few seconds gets a *Skip* button on its
+  line. It ends only that call – the request goes on: the model is told the user skipped it and continues without its
+  result (or finds a cheaper way). An approval card of that step is withdrawn. A database statement cannot be
+  interrupted from a plug-in, so a skipped query keeps running in the agent's session until Oracle finishes it; a
+  notice says so, and the agent's next database access waits for it. Questions of the agent cannot be skipped – answer
+  them, or press Stop.
+- **Stopping a statement that keeps running.** When a skipped, timed-out or stopped statement goes on in the agent's
+  session, the notice names that session and the statement to copy: a user with the ALTER SYSTEM privilege can stop it
+  with `ALTER SYSTEM CANCEL SQL '<sid>, <serial#>';` – only the statement ends, the agent's session stays usable
+  (before Oracle 18c the notice shows `KILL SESSION`, which also ends the session). PL/Pilot reads the session's SID
+  and SERIAL# once when the session starts (`DBMS_DEBUG_JDWP`, executable by everyone; else `V$SESSION`).
+- **Search inside one object.** `search_source` has a new parameter `name`: one object or several (`OWNER.NAME`
+  allowed, a package means spec and body), and only their source is searched. Before, the agent could narrow a search
+  only by schema and object type, so finding where a large package uses a variable meant searching the whole schema
+  (other objects' hits filled the result and the row limit could cut off the ones it needed) or reading the package
+  in parts. The tool line shows the scope (`"v_total" in pkg_orders`), and a named object that has no match is
+  reported – as "no matches in …", or as "no such object" when the name is wrong. The agent's instructions say to use
+  it inside a unit it already knows.
+
+### Changed
+
+- **Automatic continuation has no limit by default.** The agent continues by itself while tasks are open (or its
+  answer was cut off) as long as it makes progress; you watch it and can stop it at any time. The old limit of 5
+  continuations per request is now *Settings → Agent → Advanced → Limit Automatic Continuations* (off by default),
+  with *Max Auto Continues* under it. The notices count the continuations ("continuing automatically (3)") and show
+  the limit only when it is on ("(3/5)").
+- **"/" in the input hints.** The input box and the empty chat say that `/` starts commands *and skills*.
+
+### Fixed
+
+- **The "/" button keeps its list open.** A click on the "/" (or "@") button below the input box showed the list of
+  commands for a moment and closed it again: the button took the focus from the input box, whose "focus lost" closed
+  the list just after the click had opened it. The buttons now leave the focus in the input box.
+- **"Shall I run this?" is nudged once.** An answer that ends by asking permission for its change gets one reminder
+  that every change is shown for approval anyway – as documented since 0.8.0. The code repeated the reminder each time
+  the model did some work and asked again, up to the auto-continue limit (seen in the scripted demo: five rounds of the
+  same work). Asked again after the reminder, the question now stands and the request ends.
+
 ## 0.12.0 – 2026-12-16
 
 ### New
@@ -7,8 +75,9 @@
 - **The PL/Pilot logo.** The wide logo is in the empty chat, in *About* and at the top of the README and the website;
   the square one is the agent's avatar in the chat, the icon of the chat window's title bar, the favicon of the website
   and the image of the *Chat* button in PL/SQL Developer's toolbar and ribbon. It has PL/Pilot's blue – the blue of
-  the chat window and the website – and its lighter blue in dark mode (chat window, title bar, website, README on
-  GitHub); the toolbar button takes PL/SQL Developer's icon colour, so the IDE's themes recolour it like its own icons.
+  the buttons in the chat window and on the website – in light and dark mode alike (only the README uses a lighter
+  blue on GitHub's dark page); the toolbar button takes PL/SQL Developer's icon colour, so the IDE's themes recolour it
+  like its own icons.
   All files are made from the two originals in `docs/images/logo/source` by `tools\New-LogoAssets.ps1`, with the
   colours as SVG attributes (a strict Content-Security-Policy, like the website's, blocks style attributes).
 - **The checksum on the download page.** The website shows the version of the newest release and the SHA-256 of its

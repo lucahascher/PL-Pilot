@@ -350,23 +350,20 @@ namespace PlsqlDevAgent.Agent.Tools
         {
             var rel = Workspace.Relative(ctx, path);
             var sensitive = Workspace.SensitiveReason(rel);
-            if (!ctx.Config.AutoApproveFileWrites || sensitive != null)
+            var approval = await ctx.ApproveAsync(new ApprovalRequest
             {
-                var approval = await ctx.ApproveAsync(new ApprovalRequest
-                {
-                    Category = "file",
-                    Warning = sensitive != null ? L.T(sensitive) : null,
-                    AlwaysAsk = sensitive != null,
-                    Title = L.T(before == null ? "Create file {0}" : "Modify file {0}", rel),
-                    Diff = before == null ? null : LineDiff.Unified(before, after),
-                    Detail = before == null ? after.Replace("\r\n", "\n") : null,
-                    DiffLeftCaption = before == null ? null : L.T("{0} (current)", rel),
-                    DiffLeftText = before,
-                    DiffRightCaption = before == null ? null : L.T("{0} (proposed)", rel),
-                    DiffRightText = before == null ? null : after,
-                });
-                if (!approval.Approved) return approval.RejectionMessage;
-            }
+                Category = "file",
+                Warning = sensitive != null ? L.T(sensitive) : null,
+                AlwaysAsk = sensitive != null,
+                Title = L.T(before == null ? "Create file {0}" : "Modify file {0}", rel),
+                Diff = before == null ? null : LineDiff.Unified(before, after),
+                Detail = before == null ? after.Replace("\r\n", "\n") : null,
+                DiffLeftCaption = before == null ? null : L.T("{0} (current)", rel),
+                DiffLeftText = before,
+                DiffRightCaption = before == null ? null : L.T("{0} (proposed)", rel),
+                DiffRightText = before == null ? null : after,
+            }, ctx.Config.AutoApproveFileWrites && sensitive == null);
+            if (!approval.Approved) return approval.RejectionMessage;
             TextFile.Write(path, after, enc);
             var undoId = EditJournal.Add(new EditJournal.Record { Kind = "file", Label = rel, Path = path, Before = before, After = after, Encoding = enc });
             ctx.AddUiMeta("undo", new JObject { ["id"] = undoId, ["label"] = rel });

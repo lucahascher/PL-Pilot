@@ -332,16 +332,13 @@ namespace PlsqlDevAgent.Agent.Tools
                 return "No invalid objects found" + (notFound.Count > 0 ? " (not found or not invalid: " + string.Join(", ", notFound) + ")" : "") + ".";
 
             var statements = invalid.Select(Statement).ToList();
-            if (!ctx.Config.AutoApproveSql)
+            var approval = await ctx.ApproveAsync(new ApprovalRequest
             {
-                var approval = await ctx.ApproveAsync(new ApprovalRequest
-                {
-                    Category = "sql",
-                    Title = L.T("Recompile {0} invalid objects ({1})", invalid.Count, ctx.Ide.GetContext().ConnectionLabel),
-                    Detail = string.Join(";\n", statements) + ";",
-                });
-                if (!approval.Approved) return approval.RejectionMessage;
-            }
+                Category = "sql",
+                Title = L.T("Recompile {0} invalid objects ({1})", invalid.Count, ctx.Ide.GetContext().ConnectionLabel),
+                Detail = string.Join(";\n", statements) + ";",
+            }, ctx.Config.AutoApproveSql);
+            if (!approval.Approved) return approval.RejectionMessage;
 
             // a few passes: an object can only compile after the objects it uses are valid
             var remaining = invalid;

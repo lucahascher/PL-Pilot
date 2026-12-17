@@ -3,16 +3,17 @@
   Derives every logo file of PL/Pilot from the two originals in docs\images\logo\source (unchanged as delivered):
     PLpilot_full.svg   wide logo (wings spread)          PLpilot_small.svg   square logo (round crop)
 
-  All variants use PL/Pilot's blue – the blue of the chat window and the website (#005fb8), and their lighter blue on
-  dark backgrounds (#4daafc) – instead of the colour of the originals.
+  All variants use PL/Pilot's blue – the blue of the chat window's and the website's buttons (#005fb8), in light and
+  dark mode alike (the user's choice) – instead of the colour of the originals. Only the README's dark variant uses the
+  lighter blue (#4daafc): GitHub's dark page would swallow the darker one.
 
   Writes (run it again after the originals change, then commit the results):
     docs\images\logo\plpilot-*.svg, *-dark.svg      README (light / dark mode on GitHub)
     src\PlsqlDevAgent.Core\UI\Web\logo-*.svg        chat window (inline, colour from the page: currentColor)
-    src\PlsqlDevAgent.Core\UI\Icons\plpilot*.ico    chat window title bar (light and dark title bar)
+    src\PlsqlDevAgent.Core\UI\Icons\plpilot.ico     chat window title bar
     src\Shim\plpilot-toolbar.svg                    PL/SQL Developer toolbar / ribbon button (IDE icon colour)
     website\src\lib\assets\logo-*.svg               website (inline, currentColor)
-    website\static\favicon.svg                      browser tab (lighter when the browser is dark)
+    website\static\favicon.svg                      browser tab
 
   Colours and sizes are written as SVG attributes, not as style="…": a strict Content-Security-Policy blocks inline
   styles (the website has one – with style attributes the logo turned black there), and simple SVG renderers such as
@@ -26,8 +27,8 @@ $ErrorActionPreference = "Stop"
 $logoDir = Join-Path $Root "docs\images\logo"
 $sourceDir = Join-Path $logoDir "source"
 $original = "rgb(51,53,183)"   # the colour of the originals
-$blue = "#005fb8"              # PL/Pilot's blue on light backgrounds (chat window, website)
-$blueDark = "#4daafc"          # the same blue on dark backgrounds (chat window and website in dark mode)
+$blue = "#005fb8"              # PL/Pilot's blue (chat window, window icon, website, favicon – light and dark mode)
+$blueDark = "#4daafc"          # the lighter blue, only for the README on GitHub's dark page
 $ideColor = "#434A54"          # PL/SQL Developer recolours this one for its dark themes
 $utf8 = New-Object Text.UTF8Encoding($false)
 
@@ -104,7 +105,8 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ("plpilot-logo-" + [Guid]::NewGuid(
 New-Item -ItemType Directory -Force $work | Out-Null
 try {
     $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
-    foreach ($variant in @(@{ Name = "plpilot.ico"; Color = $blue }, @{ Name = "plpilot-dark.ico"; Color = $blueDark })) {
+    # one icon for light and dark title bars (the user wanted the website's blue everywhere in the application)
+    foreach ($variant in @(@{ Name = "plpilot.ico"; Color = $blue })) {
         [IO.File]::WriteAllText((Join-Path $work "logo.svg"), $small.Replace($original, $variant.Color), $utf8)
         $pngs = @()
         foreach ($n in $sizes) {

@@ -122,19 +122,16 @@ namespace PlsqlDevAgent.Agent.Tools
                 var blocked = ctx.DatabaseChangeBlockedReason();
                 if (blocked != null)
                     return $"Not executed: {blocked}. measure_sql would run the INSERT/UPDATE/DELETE/MERGE (and roll it back). Use explain_plan for the estimated plan.";
-                if (!ctx.Config.AutoApproveSql || sensitive != null)
+                var approval = await ctx.ApproveAsync(new ApprovalRequest
                 {
-                    var approval = await ctx.ApproveAsync(new ApprovalRequest
-                    {
-                        Category = sensitive != null ? "sql-destructive" : "sql",
-                        Title = L.T("Measure in database ({0}), changes are rolled back", ctx.Ide.GetContext().ConnectionLabel),
-                        Detail = string.Join("\n/\n", statements),
-                        Warning = (sensitive != null ? sensitive + " " : "") +
-                                  L.T("The statement is executed and rolled back afterwards. Effects outside the transaction remain, e.g. used sequence values and autonomous transactions in triggers."),
-                        AlwaysAsk = sensitive != null,
-                    });
-                    if (!approval.Approved) return approval.RejectionMessage;
-                }
+                    Category = sensitive != null ? "sql-destructive" : "sql",
+                    Title = L.T("Measure in database ({0}), changes are rolled back", ctx.Ide.GetContext().ConnectionLabel),
+                    Detail = string.Join("\n/\n", statements),
+                    Warning = (sensitive != null ? sensitive + " " : "") +
+                              L.T("The statement is executed and rolled back afterwards. Effects outside the transaction remain, e.g. used sequence values and autonomous transactions in triggers."),
+                    AlwaysAsk = sensitive != null,
+                }, ctx.Config.AutoApproveSql && sensitive == null);
+                if (!approval.Approved) return approval.RejectionMessage;
             }
 
             var access = ProbeAccess(ctx);

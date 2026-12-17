@@ -436,6 +436,38 @@ namespace PlsqlDevAgent.Ide
 
         public bool IsExecutingSql => SqlThread.IsBusy;
 
+        public string SessionSidSerial => _ownSession ? _sidSerial : null;
+        private volatile string _sidSerial;
+        private volatile bool _sidSerialRead;
+
+        /// <summary>
+        /// SID and SERIAL# of the plug-in session (on the SQL thread, once per session), for the notice how a user with the
+        /// ALTER SYSTEM privilege can stop a statement that keeps running. DBMS_DEBUG_JDWP is executable by PUBLIC by
+        /// default; else V$SESSION, if the user may read it.
+        /// </summary>
+        private void ReadSidSerial()
+        {
+            _sidSerialRead = true;
+            foreach (var sql in new[]
+            {
+                "select sys_context('userenv','sid') || ', ' || dbms_debug_jdwp.current_session_serial from dual",
+                "select sid || ', ' || serial# from v$session where sid = sys_context('userenv','sid')",
+            })
+            {
+                using (var s = new NativeString(sql))
+                {
+                    if (SQL_Execute(s.Ptr) != 0 || SQL_Eof() != 0) continue;
+                    var value = Str(SQL_Field(0))?.Trim();
+                    if (string.IsNullOrEmpty(value) || value.StartsWith(",") || value.EndsWith(",")) continue;
+                    _sidSerial = value;
+                    Util.Log.Info("Agent session: SID, SERIAL# " + value);
+                    return;
+                }
+            }
+            _sidSerial = null;
+            Util.Log.Info("Agent session: SID and SERIAL# cannot be read");
+        }
+
         private volatile string _transaction;
         public string PendingTransaction => _transaction;
         public event Action TransactionChanged;
@@ -597,6 +629,7 @@ namespace PlsqlDevAgent.Ide
                 }
                 // only the agent's own session: PL/SQL Developer's main session is the user's
                 if (_ownSession && (DisableParallel ? _parallelDisabled != true : _parallelDisabled == true)) ApplyParallelSetting(DisableParallel);
+                if (_ownSession && !_sidSerialRead) ReadSidSerial();
                 return body();
             }
 
@@ -652,6 +685,8 @@ namespace PlsqlDevAgent.Ide
             _ownSession = own;
             _outputEnabled = false;
             _parallelDisabled = null; // a new session starts with Oracle's defaults
+            _sidSerial = null;
+            _sidSerialRead = false;
             _sessionReady = true;
         }
 

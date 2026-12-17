@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -56,7 +56,8 @@ namespace PlsqlDevAgent.Harness
                     HarnessForm.Mcp.Start();
                     cfg.BaseUrl = $"http://127.0.0.1:{server.Port}/v1";
                     cfg.Model = HarnessForm.ScreenshotDir != null ? "deepseek-chat" : "mock-deepseek";
-                    if (HarnessForm.ScreenshotDir != null) { cfg.WindowWidth = 520; cfg.WindowHeight = 980; }
+                    // screenshots at 100 %: the whole demo conversation fits into the picture (110 % would cut off the answer)
+                    if (HarnessForm.ScreenshotDir != null) { cfg.WindowWidth = 520; cfg.WindowHeight = 980; cfg.UiScale = 100; }
                 }
                 else
                 {
@@ -404,14 +405,16 @@ namespace PlsqlDevAgent.Harness
             // a server the user adds: every tool starts off (the server's hint is shown next to it); here set to the hints
             var hints = await Js("[...document.querySelectorAll('#mcpList .trow')].map(r => r.dataset.tool + ':' + r.querySelector('.tn').innerText.replace(/\\n/g, ' ')).join(',')");
             var status0 = await Js("document.querySelector('#mcpList .mcp-status').textContent");
-            Check("tools of a newly added server start off, with the server's hint shown: " + modes,
+            var fold0 = await Js("(() => { const d = document.querySelector('#mcpList .mcp-tools details'); return d ? d.open + '|' + d.querySelector('summary').textContent : 'none'; })()");
+            Check("tools of a newly added server start off, with the server's hint shown, the list opened: " + modes + " / " + fold0,
                 modes.Contains("get_ticket=off") && modes.Contains("update_ticket=off") && modes.Contains("delete_ticket=off") && !modes.Contains("=read") && !modes.Contains("=write")
-                && hints.Contains("server: read-only") && hints.Contains("server: changes data") && status0.Contains("All tools are off"));
+                && hints.Contains("server: read-only") && hints.Contains("server: changes data") && status0.Contains("All tools are off")
+                && fold0 == "true|6 tools · 6 off");
             await Js("[...document.querySelectorAll('#mcpList .trow')].forEach(r => { const st = mcpState[r.closest('.mcp-server').dataset.uid]; " +
                      "r.querySelector('select').value = st.tools.find(x => x.name === r.dataset.tool).defaultMode; })");
             modes = await Js("[...document.querySelectorAll('#mcpList .trow')].map(r => r.dataset.tool + '=' + r.querySelector('select').value).join(',')");
             Check("switched on as the server suggests: " + modes, modes.Contains("get_ticket=read") && modes.Contains("update_ticket=write") && modes.Contains("delete_ticket=write"));
-            await Js("document.querySelector('#settingsBody h4:nth-of-type(4)').scrollIntoView()");
+            await Js("showSettingsSection('mcp')");
             await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "mcp-settings.png")); // works off-screen too
             await Js("document.querySelector('#mcpList .trow[data-tool=\"delete_ticket\"] select').value = 'off'; document.getElementById('btnSaveSettings').click();");
             await Task.Delay(1200);
@@ -424,6 +427,17 @@ namespace PlsqlDevAgent.Harness
             await Task.Delay(1500);
             status = await Js("document.querySelector('#mcpList .mcp-status').textContent");
             Check("reopened settings show the connection of the session: " + status, status.Contains("Connected: Tickets (mock)"));
+            // long tool lists: folded behind an arrow, the summary counts the modes; a click opens it, a change updates the count
+            await Js("showSettingsSection('mcp')");
+            var fold = await Js("(() => { const d = document.querySelector('#mcpList .mcp-tools details'), s = d.querySelector('summary'); " +
+                                "const r = [d.open, s.textContent, d.querySelector('.tlist').checkVisibility()]; s.click(); r.push(d.open, d.querySelector('.tlist').checkVisibility()); " +
+                                "const sel = d.querySelector('.trow[data-tool=\"delete_ticket\"] select'); sel.value = 'read'; sel.dispatchEvent(new Event('change', { bubbles: true })); " +
+                                "r.push(s.textContent); sel.value = 'off'; sel.dispatchEvent(new Event('change', { bubbles: true })); s.click(); return r.join('|'); })()");
+            var fp = fold.Split('|');
+            Func<string, int> reads = s => { var m = System.Text.RegularExpressions.Regex.Match(s, @"(\d+) read"); return m.Success ? int.Parse(m.Groups[1].Value) : 0; };
+            Check("MCP tool list: folded after reopening, a click on the arrow shows it, the summary follows the modes: " + fold,
+                fp.Length == 6 && fp[0] == "false" && fp[1].StartsWith("6 tools · ") && fp[1].Contains("change data") && fp[1].Contains("off")
+                && fp[2] == "false" && fp[3] == "true" && fp[4] == "true" && reads(fp[5]) == reads(fp[1]) + 1);
             // invalid name: not saved, message in the MCP section
             await Js("document.querySelector('#mcpList .mcp-name').value = 'bad name'; document.getElementById('btnSaveSettings').click();");
             await Task.Delay(800);
@@ -1396,7 +1410,7 @@ namespace PlsqlDevAgent.Harness
             });
             await Js("document.getElementById('btnSettings').click()");
             await Task.Delay(1200);
-            await Js("document.getElementById('memoryList').closest('.setting').previousElementSibling.previousElementSibling.scrollIntoView()");
+            await Js("showSettingsSection('memory')");
             await Task.Delay(300);
             var collapsed = await Js("document.getElementById('memoryBox').open + '|' + document.getElementById('memorySummary').innerText");
             await Js("document.getElementById('memorySummary').click()");
@@ -1494,6 +1508,11 @@ namespace PlsqlDevAgent.Harness
             Check("a permission question gets one nudge: the hidden choice is asked with ask_user, then the request goes on",
                 card && permText.Contains("asked whether to carry out the change") && MockLlmServer.MainRequests.Last().ToString().Contains("The user chose: Die vollständigsten (empfohlen)")
                 && permText.Contains("Erledigt mit der gewählten Regel."));
+            // asked again after the nudge (here after repeating its look-up): no second nudge, the request ends
+            await NewChat();
+            await SendAndWait("PERMREPEAT");
+            var repeatNotices = await Js("Array.from(document.querySelectorAll('.notice')).filter(n => n.innerText.includes('asked whether to carry out')).length");
+            Check($"a permission question is nudged only once per request ({repeatNotices} notice(s))", repeatNotices == "1" && !_chat.IsBusy);
         }
 
         /// <summary>
@@ -1873,7 +1892,7 @@ namespace PlsqlDevAgent.Harness
         /// </summary>
         private async Task Release0120Checks()
         {
-            // 1. the logo: the wide one in the empty chat and in About, the square one as the agent's avatar; brand blue, lighter in dark mode
+            // 1. the logo: the wide one in the empty chat and in About, the square one as the agent's avatar; the website's blue, in dark mode too
             await NewChat();
             var empty = await Js("(() => { const s = document.querySelector('#messages .empty .brand svg'); return s ? s.getAttribute('viewBox') : 'none'; })()");
             await SendAndWait("Answer briefly: LOGO");
@@ -1883,14 +1902,14 @@ namespace PlsqlDevAgent.Harness
                                   "document.body.classList.add('dark'); const dark = getComputedStyle(b).color; document.body.classList.remove('dark'); return light + '|' + dark; })()");
             await Js("closeAbout()");
             Check($"the logo is in the empty chat ({empty}), the agent's avatar ({avatar}) and About ({colors})",
-                empty == "0 0 1742 361" && avatar.Contains("has-logo") && avatar.EndsWith("|true") && colors == "rgb(0, 95, 184)|rgb(77, 170, 252)");
+                empty == "0 0 1742 361" && avatar.Contains("has-logo") && avatar.EndsWith("|true") && colors == "rgb(0, 95, 184)|rgb(0, 95, 184)");
             // the colours are SVG attributes: a strict Content-Security-Policy (the website's) blocks style attributes
             var logoMarkup = await Js("LOGOS.full + LOGOS.small");
             Check("the logo files have no style attributes (a strict CSP would turn the logo black)",
                 !logoMarkup.Contains(" style=") && logoMarkup.Contains("fill=\"currentColor\""));
-            Check("title bar: the logo as window icon, a light one for the dark title bar",
-                ChatForm.WindowIcon(false) != null && ChatForm.WindowIcon(true) != null && !ReferenceEquals(ChatForm.WindowIcon(false), ChatForm.WindowIcon(true))
-                && ReferenceEquals(_chat.Icon, ChatForm.WindowIcon(false)));
+            Check("title bar: the logo as window icon",
+                ChatForm.WindowIcon() != null && ReferenceEquals(_chat.Icon, ChatForm.WindowIcon())
+                && typeof(ChatForm).Assembly.GetManifestResourceStream("icons/plpilot-dark.ico") == null);
             var toolbarSvg = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\..\Shim\plpilot-toolbar.svg");
             var toolbar = File.Exists(toolbarSvg) ? File.ReadAllText(toolbarSvg) : "";
             Check("the toolbar icon for PL/SQL Developer: 21 x 21, the IDE's icon colour, no clip path",
@@ -1920,6 +1939,160 @@ namespace PlsqlDevAgent.Harness
                 notices.Contains("still thinking when it reached the answer length limit (Settings, Max Tokens: 8,192)")
                 && MockLlmServer.LastMessagesJson.Contains("Your thinking reached the output limit") && !MockLlmServer.LastMessagesJson.Contains("Continue exactly where you stopped")
                 && (await Js("document.getElementById('messages').innerText")).Contains("THINK-DONE"));
+
+            // 5. size: the chat page is zoomed to 110 % by default, the Size setting changes it; the buttons on top are larger
+            var header = await Js("document.getElementById('btnSettings').offsetWidth + '|' + Math.round(document.querySelector('#btnSettings .ic').getBoundingClientRect().width)");
+            double ratio110 = double.Parse(await Js("String(devicePixelRatio)"), System.Globalization.CultureInfo.InvariantCulture);
+            Plugin.Instance.OnMenuClick(Bootstrap.MiSettings);
+            await Task.Delay(800);
+            var scaleDefault = await Js("document.getElementById('UiScale').value");
+            await Js("document.getElementById('UiScale').value = '125'; document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(1200);
+            double ratio125 = double.Parse(await Js("String(devicePixelRatio)"), System.Globalization.CultureInfo.InvariantCulture);
+            bool saved125 = AgentConfig.Load().UiScale == 125;
+            Plugin.Instance.OnMenuClick(Bootstrap.MiSettings);
+            await Task.Delay(800);
+            await Js("document.getElementById('UiScale').value = '110'; document.getElementById('btnSaveSettings').click();");
+            await Task.Delay(1200);
+            double ratioBack = double.Parse(await Js("String(devicePixelRatio)"), System.Globalization.CultureInfo.InvariantCulture);
+            Check($"size: 110 % by default, 125 % after saving the setting (pixel ratio {ratio110} -> {ratio125} -> {ratioBack}), top buttons {header}",
+                scaleDefault == "110" && saved125 && Math.Abs(ratio125 / ratio110 - 125.0 / 110.0) < 0.02 && Math.Abs(ratioBack - ratio110) < 0.01 && header == "28|18");
+
+            // 6. automatic continuations: no limit by default (the user stops the agent); with the switch on, Max Auto Continues counts
+            await NewChat();
+            await SendAndWait("MANYCONTINUES");
+            const string NoticesJs = "Array.from(document.querySelectorAll('.notice')).map(n => n.innerText).join(' | ')";
+            var unlimited = await Js(NoticesJs);
+            Check("without a limit (the default) the agent goes on as long as it makes progress: " + unlimited.Length + " chars of notices",
+                !new AgentConfig().LimitAutoContinues && unlimited.Contains("continuing automatically (7).") && !unlimited.Contains("/5)")
+                && (await Js("document.getElementById('messages').innerText")).Contains("All steps finished."));
+            _chat.ApplyConfigForTest(c => { c.LimitAutoContinues = true; c.MaxAutoContinues = 2; });
+            await NewChat();
+            await SendAndWait("MANYCONTINUES");
+            var limited = await Js(NoticesJs);
+            Check("with \"Limit automatic continuations\" it stops after Max Auto Continues: " + limited,
+                limited.Contains("continuing automatically (2/2).") && !limited.Contains("(3/2)") && limited.Contains("stopped with")
+                && !(await Js("document.getElementById('messages').innerText")).Contains("All steps finished."));
+            _chat.ApplyConfigForTest(c => { c.LimitAutoContinues = false; c.MaxAutoContinues = 5; });
+
+            // 7. the settings: an overview of the sections, one section at a time, the less used settings under Advanced
+            Plugin.Instance.OnMenuClick(Bootstrap.MiSettings);
+            await Task.Delay(800);
+            const string Visible = "(id => String(document.getElementById(id).checkVisibility()))";
+            var home = await Js("[...document.querySelectorAll('#settingsHome .s-home-row')].map(r => r.dataset.sec + '=' + r.querySelector('.s-home-sum').textContent).join(' | ')");
+            var homeOnly = await Js(Visible + "('settingsHome') + '|' + " + Visible + "('BaseUrl') + '|' + " + Visible + "('btnSettingsBack')");
+            await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "settings-overview.png"));
+            Check("the settings open on an overview of the sections, each with what is set there: " + home,
+                home.Split('|').Length == 10 && home.Contains("approvals=Every change asks first") && home.Contains("model=mock-deepseek") && homeOnly == "true|false|false");
+            await Js("document.querySelector('#settingsHome .s-home-row[data-sec=\"agent\"]').click()");
+            var agent = await Js("document.getElementById('settingsTitle').textContent + '|' + " + Visible + "('WorkspaceDir') + '|' + " + Visible + "('MaxSteps') + '|' + "
+                                 + Visible + "('BaseUrl') + '|' + " + Visible + "('btnSettingsBack')");
+            Check("a section shows its settings, the less used ones folded under Advanced: " + agent, agent == "Agent|true|false|false|true");
+            var limitOff = await Js("[document.getElementById('LimitAutoContinues').checked, document.getElementById('MaxAutoContinues').disabled, document.getElementById('MaxAutoContinues').closest('.setting').classList.contains('off')].join('|')");
+            await Js("document.getElementById('LimitAutoContinues').click()");
+            var limitOn = await Js("String(document.getElementById('MaxAutoContinues').disabled)");
+            await Js("document.getElementById('LimitAutoContinues').click()");
+            Check("the limit's number is greyed out until \"Limit automatic continuations\" is on: " + limitOff + " / " + limitOn, limitOff == "false|true|true" && limitOn == "false");
+
+            // a changed value: a bar, counted on the Advanced line; Reset puts the default (built-in or team) back
+            const string AdvCount = "document.querySelector('#sec-agent details.s-adv .adv-count').textContent";
+            Func<string, int> count = s => { var m = System.Text.RegularExpressions.Regex.Match(s, @"\d+"); return m.Success ? int.Parse(m.Value) : 0; };
+            int changedBefore = count(await Js(AdvCount));
+            await Js("const f = document.getElementById('MaxSteps'); f.value = String(+settingsDefaults.MaxSteps + 1); f.dispatchEvent(new Event('input', { bubbles: true }))");
+            var marked = await Js("String(document.getElementById('MaxSteps').closest('.setting').classList.contains('changed'))");
+            int changedAfter = count(await Js(AdvCount));
+            await Js("document.getElementById('MaxSteps').closest('.setting').querySelector('.s-reset').click()");
+            var reset = await Js("[document.getElementById('MaxSteps').value === String(settingsDefaults.MaxSteps), document.getElementById('MaxSteps').closest('.setting').classList.contains('changed')].join('|')");
+            Check($"a changed setting is marked ({marked}, Advanced {changedBefore} -> {changedAfter} changed) and Reset restores the default ({reset})",
+                marked == "true" && changedAfter == changedBefore + 1 && reset == "true|false" && count(await Js(AdvCount)) == changedBefore);
+
+            // "More": the longer explanation; inside a checkbox's label the link does not switch the checkbox
+            var more = await Js("(() => { document.querySelector('#sec-agent details.s-adv').open = true; const s = document.getElementById('ToolTimeoutSeconds').closest('.setting'), m = s.querySelector('.s-more'); " +
+                                "const r = [m.checkVisibility()]; s.querySelector('.s-more-link').click(); r.push(m.checkVisibility()); s.querySelector('.s-more-link').click(); r.push(m.checkVisibility()); " +
+                                "const c = document.getElementById('MentionSuggestions'), was = c.checked; c.closest('.setting').querySelector('.s-more-link').click(); r.push(c.checked === was); return r.join('|'); })()");
+            await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "settings-section.png"));
+            Check("More shows the longer explanation and hides it again, without switching a checkbox: " + more, more == "false|true|false|true");
+
+            // search: across all sections and their Advanced parts; a word of a longer explanation shows it; Escape ends the search
+            Func<string, Task> search = async q => await Js("(s => { s.value = " + JsonConvert.SerializeObject(q) + "; s.dispatchEvent(new Event('input')); })(document.getElementById('settingsSearch'))");
+            await search("proxy");
+            var found = await Js(Visible + "('UseSystemProxy') + '|' + " + Visible + "('BaseUrl') + '|' + document.querySelector('#sec-model > h4').checkVisibility() + '|' + "
+                                 + Visible + "('sec-agent') + '|' + " + Visible + "('settingsNoHit')");
+            await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "settings-search.png"));
+            await search("NO_PARALLEL");
+            var inMore = await Js(Visible + "('DisableParallel') + '|' + document.getElementById('DisableParallel').closest('.setting').querySelector('.s-more').checkVisibility()");
+            await search("xyzzy");
+            var none = await Js(Visible + "('settingsNoHit')");
+            await Js("document.getElementById('settingsSearch').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+            var after = await Js("[document.getElementById('settingsTitle').textContent, document.getElementById('settings').classList.contains('open'), document.querySelector('#sec-model details.s-adv').open].join('|')");
+            Check($"search: a match in another section's Advanced part ({found}), in a longer explanation ({inMore}), none ({none}); Escape returns to the section ({after})",
+                found == "true|false|true|false|false" && inMore == "true|true" && none == "true" && after == "Agent|true|false");
+            await Js("document.getElementById('btnSettingsBack').click()");
+            Check("the back arrow returns to the overview", await Js(Visible + "('settingsHome')") == "true");
+            await Js("onHost({ type: 'theme', dark: true })");
+            await Task.Delay(300);
+            await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "settings-overview-dark.png"));
+            await Js("onHost({ type: 'theme', dark: false }); showSettingsSection('approvals')");
+            await Task.Delay(300);
+            await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "settings-approvals.png"));
+            await Js("document.getElementById('btnCancelSettings').click()");
+
+            // 8. Skip: a step that runs for a while gets a Skip button; only that call ends, the request goes on
+            await NewChat();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            await Submit("TOOL: run_query {\"sql\": \"select * from pda_hang\", \"timeout_seconds\": 60}");
+            await Task.Delay(1000);
+            var early = await Js("(b => b ? String(b.checkVisibility()) : 'none')(document.querySelector('.tool.running .tskip'))");
+            bool shown = false;
+            for (int i = 0; i < 60 && !shown; i++) { await Task.Delay(100); shown = await Js("(b => b ? String(b.checkVisibility()) : 'none')(document.querySelector('.tool.running .tskip'))") == "true"; }
+            await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "skip-button.png"));
+            await Js("document.querySelector('.tool.running .tskip').click()");
+            for (int i = 0; i < 100 && _chat.IsBusy; i++) await Task.Delay(100);
+            watch.Stop();
+            var line = await Js("(d => d.className + '|' + d.querySelector('.result').textContent)(document.querySelector('details.tool'))");
+            var skipNotice = await Js("Array.from(document.querySelectorAll('.notice')).map(n => n.innerText).join(' | ')");
+            Check("the notice says the statement keeps running and how an administrator stops it: " + skipNotice,
+                skipNotice.Contains("run_query was skipped. Its database statement keeps running")
+                && skipNotice.Contains("a user with the ALTER SYSTEM privilege can run ALTER SYSTEM CANCEL SQL '123, 45678';"));
+            Check($"a running step can be skipped (button after a few seconds: {early} -> {shown}); the request goes on ({watch.Elapsed.TotalSeconds:0.0} s, the query hangs 8 s): " + line.Split('\n')[0],
+                early == "false" && shown && watch.Elapsed.TotalSeconds < 7 && line.Contains("skipped") && line.Contains("Skipped – the user stopped waiting for run_query")
+                && MockLlmServer.LastMessagesJson.Contains("Skipped – the user stopped waiting") && (await Js("document.getElementById('messages').innerText")).Contains("Done."));
+            await Task.Delay(6000); // the hanging query ends in the background before the next checks
+
+            // 9. search_source in named objects: only their source is searched; a name that does not exist is reported
+            await NewChat();
+            Editor.Text = SampleCode;
+            await SendAndWait("TOOL: search_source {\"text\": \"deptno\", \"name\": \"emp_api\"}");
+            var inObject = LastToolResult();
+            string searchSql;
+            lock (_ide.ExecutedSql) searchSql = _ide.ExecutedSql.LastOrDefault(q => q.Contains("from all_source where upper(text) like")) ?? "";
+            var scope = await Js("document.querySelector('details.tool .tsum').textContent");
+            Check($"search_source with name searches only that object ({scope}): " + inObject.Split('\n')[0],
+                inObject.Contains("SCOTT.EMP_API (PACKAGE BODY) line") && inObject.ToUpperInvariant().Contains("DEPTNO")
+                && searchSql.Contains("and ((owner = 'SCOTT' and name = 'EMP_API'))") && scope == "\"deptno\" in emp_api"
+                && MockLlmServer.LastRequestToolsJson.Contains("Search only in these objects"));
+            await NewChat();
+            await SendAndWait("TOOL: search_source {\"text\": \"deptno\", \"name\": \"emp_api, no_such_pkg\"}");
+            var oneMissing = LastToolResult();
+            await NewChat();
+            await SendAndWait("TOOL: search_source {\"text\": \"no such text\", \"name\": \"emp_api\"}");
+            var noMatch = LastToolResult();
+            Check($"a named object that does not exist is reported ({oneMissing.TrimEnd().Split('\n').Last()}); no match names the object searched ({noMatch})",
+                oneMissing.Contains("SCOTT.EMP_API (PACKAGE BODY) line") && oneMissing.Contains("No PL/SQL object NO_SUCH_PKG found in SCOTT (check the name with list_objects).")
+                && noMatch == "No matches in SCOTT.EMP_API.");
+
+            // 10. the "/" button opens the command list and it stays open (the input box's blur used to close it at once)
+            await NewChat();
+            await Js("document.getElementById('input').value = ''; document.getElementById('input').focus()");
+            var keepsFocus = await Js("(() => { const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true }); document.getElementById('btnSlash').dispatchEvent(e); return String(e.defaultPrevented); })()");
+            // as with a real click before the fix: the input box loses the focus, then the click
+            await Js("document.getElementById('input').blur(); document.getElementById('btnSlash').click()");
+            await Task.Delay(400);
+            var slash = await Js("String(pop.open) + '|' + pop.kind + '|' + document.getElementById('input').value + '|' + document.querySelectorAll('#popup .item').length");
+            var parts = slash.Split('|');
+            Check($"the / button opens the command list and it stays open (button keeps the focus: {keepsFocus}; list {slash})",
+                keepsFocus == "true" && parts[0] == "true" && parts[1] == "command" && parts[2] == "/" && int.TryParse(parts[3], out var shownCommands) && shownCommands > 0);
+            await Js("closePopup(); document.getElementById('input').value = ''");
         }
 
         /// <summary>Tool names offered in the most recent main-agent request (any request, not only scripted flows).</summary>
@@ -2330,7 +2503,7 @@ namespace PlsqlDevAgent.Harness
             Check("team file info: " + info.Replace("\n", " "), info.Contains("1 server(s) (team)") && info.Contains("stdio"));
             var offers = await Js("document.querySelector('#mcpList .mcp-server.team .mcp-offers').textContent");
             Check("the card shows the prompts and resources: " + offers.Replace("\n", " "), offers.Contains("/team:review_ticket") && offers.Contains("@team:ticket/{key}"));
-            await Js("document.getElementById('settingsBody').scrollTop = document.getElementById('McpConfigPath').offsetTop - 60");
+            await Js("showSettingsSection('mcp'); document.getElementById('McpConfigPath').scrollIntoView({ block: 'center' })");
             await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "mcp-team-settings.png"));
             await Js("document.getElementById('btnAddMcp').click(); document.querySelector('#mcpList .mcp-server:not(.team):last-child .mcp-name').value = 'Team'; document.getElementById('btnSaveSettings').click();");
             await Task.Delay(600);
@@ -2486,6 +2659,10 @@ namespace PlsqlDevAgent.Harness
             Check("task list in German", (await Js("document.getElementById('tasks').innerText")).Contains("Alles erledigt"));
             Check("retry button in German", (await Js("document.querySelector('.endbar').innerText")).Contains("Wiederholen"));
             await ScreenshotAsync(_chat, Path.Combine(_autoTestDir, "de-longtask.png"));
+            _chat.ApprovedAutomatically(null, new ApprovalRequest { Category = "sql", Title = "x", Detail = "select 1 from dual" }, true);
+            await Task.Delay(300);
+            var autoCard = await Js("[...document.querySelectorAll('.approval.auto')].pop().innerText");
+            Check("automatically allowed change in German: " + autoCard.Split('\n').Last(), autoCard.Contains("Automatisch zugelassen (Einstellung „SQL automatisch zulassen“)"));
 
             await Js("document.getElementById('input').value = '/help'; submit();");
             await Task.Delay(800);
@@ -2493,7 +2670,16 @@ namespace PlsqlDevAgent.Harness
 
             await Js("document.getElementById('btnSettings').click()");
             await Task.Delay(800);
-            var settings = await Js("document.getElementById('settings').innerText");
+            var overview = await Js("document.getElementById('settings').innerText");
+            Check("settings overview in German: " + overview.Replace("\n", " | "), overview.Contains("Freigaben & Sicherheit")
+                && overview.Contains("Jede Änderung fragt vorher") && overview.Contains("Datenbank") && overview.Contains("Lokale Daten")
+                && await Js("document.getElementById('settingsSearch').placeholder") == "Einstellungen durchsuchen");
+            await Js("document.getElementById('settingsSearch').value = 'gedächtnis'; document.getElementById('settingsSearch').dispatchEvent(new Event('input'))");
+            var found = await Js("[...document.querySelectorAll('.s-section .setting.hit .s-title')].map(e => e.firstChild.textContent).join(',')");
+            Check("the settings search works in German: " + found, found.Contains("Gedächtnis verwenden") && found.Contains("Größe des Gedächtnisses (Zeichen)"));
+            await Js("showSettingsSection(null)");
+            // all sections, also the ones not shown
+            var settings = await Js("document.getElementById('settings').textContent");
             Check("settings in German", settings.Contains("Anweisungen & Regeln") && settings.Contains("Firmenregeln") && settings.Contains("Geschützte Verbindungen") && settings.Contains("Speichern"));
             Check("skills, rules switch and team settings in German", settings.Contains("Firmenregeln verwenden") && settings.Contains("Skills verwenden") && settings.Contains("Neuer Skill")
                 && settings.Contains("Team-Einstellungen") && settings.Contains("Exportieren") && settings.Contains("Allen Kollegen dieselbe Grundkonfiguration"));
@@ -2501,6 +2687,8 @@ namespace PlsqlDevAgent.Harness
             var mcpCard = await Js("document.querySelector('#mcpList .mcp-server').innerText");
             Check("MCP settings in German: " + mcpCard.Replace("\n", " | "), settings.Contains("Externe Tools (MCP)") && settings.Contains("MCP-Server hinzufügen")
                 && mcpCard.Contains("Aktiv") && mcpCard.Contains("Entfernen") && mcpCard.Contains("Windows-Anmeldung senden"));
+            var toolSum = await Js("mcpCard({ Name: 'de', Url: 'http://x/mcp', Tools: { a: 'read', b: 'off', c: 'off' } }, null).querySelector('.mcp-tools summary').textContent");
+            Check("MCP tool list summary in German: " + toolSum, toolSum == "3 Tools · 1 lesend, 2 aus");
             await Js("document.querySelector('#mcpList .mcp-remove').click()");
             Check("settings language selector shows Deutsch", await Js("document.getElementById('Language').value") == "de");
             Check("prompt state in German", await Js("document.getElementById('promptState').textContent") == "Standard");
@@ -2622,7 +2810,7 @@ namespace PlsqlDevAgent.Harness
             Check("agent finished after auto-continue", text.Contains("All done: Task A and Task B are finished."));
             // the task list above the input box grew during the run: the chat must still show the end
             var dist = await Js(DistanceJs);
-            Check($"chat followed the output to the end although the task list grew (distance {dist} px)", int.Parse(dist) <= 8);
+            Check($"chat followed the output to the end although the task list grew (distance {dist} px)", Px(dist) <= 8);
             await ScreenshotAsync(_chat, Path.Combine(_autoTestDir, "longtask.png"));
 
             // sub-task: helper agent with its own context
@@ -2631,7 +2819,7 @@ namespace PlsqlDevAgent.Harness
             Check("helper agent steps shown under run_subtask: " + sub.Replace("\n", " "), sub.Contains("search_source"));
             Check("main agent used the helper's report", (await Js("document.getElementById('messages').innerText")).Contains("the helper found EMP"));
             dist = await Js(DistanceJs);
-            Check($"chat at the end after the helper's steps (distance {dist} px)", int.Parse(dist) <= 8);
+            Check($"chat at the end after the helper's steps (distance {dist} px)", Px(dist) <= 8);
 
             // plan mode: read-only tools, then "Execute plan"
             await Js("document.getElementById('btnNew').click()");
@@ -2655,7 +2843,12 @@ namespace PlsqlDevAgent.Harness
         }
 
         /// <summary>Pixels between the visible part of the chat and its end (0 = scrolled to the end).</summary>
-        private const string DistanceJs = "(m => Math.round(m.scrollHeight - m.scrollTop - m.clientHeight))(document.getElementById('messages'))";
+        // a string: with the window's zoom (110 %) the scroll position is fractional – the distance can come back as -0 or
+        // a double, which int.Parse does not take
+        /// <summary>A distance in pixels from the page; something else (an empty result) fails the check instead of throwing.</summary>
+        private static int Px(string s) => int.TryParse(s, out var v) ? v : 99999;
+
+        private const string DistanceJs = "(m => String(Math.max(0, Math.round(m.scrollHeight - m.scrollTop - m.clientHeight))))(document.getElementById('messages'))";
 
         /// <summary>
         /// Follow mode, driven directly through the page's event handler: things that grow without scrolling themselves
@@ -2667,14 +2860,14 @@ namespace PlsqlDevAgent.Harness
             await Task.Delay(600);
             await Js("addUser('follow test', 'agent'); for (let i = 0; i < 40; i++) onHost({ type: 'notice', text: 'filler line ' + i });");
             await Task.Delay(300);
-            Check($"follow test starts at the end ({await Js(DistanceJs)} px)", int.Parse(await Js(DistanceJs)) <= 8);
+            Check($"follow test starts at the end ({await Js(DistanceJs)} px)", Px(await Js(DistanceJs)) <= 8);
 
             await Js("onHost({ type: 'tasks', items: [1, 2, 3, 4, 5, 6].map(i => ({ content: 'Task ' + i, status: i === 1 ? 'in_progress' : 'pending' })) })");
             await Task.Delay(300);
             await Js("onHost({ type: 'notice', text: 'output after the task list appeared' })");
             await Task.Delay(300);
             var d = await Js(DistanceJs);
-            Check($"a task list with 6 tasks does not make the chat lose the end ({d} px)", int.Parse(d) <= 8);
+            Check($"a task list with 6 tasks does not make the chat lose the end ({d} px)", Px(d) <= 8);
 
             await Js("onHost({ type: 'tool_start', callId: 'f1', name: 'run_subtask', summary: 'research', args: '{}' }); " +
                      "for (let i = 0; i < 8; i++) onHost({ type: 'subtask_step', callId: 'f1', text: 'search_source step ' + i });");
@@ -2682,14 +2875,14 @@ namespace PlsqlDevAgent.Harness
             await Js("onHost({ type: 'tool_end', callId: 'f1', ok: true, result: 'report' }); onHost({ type: 'notice', text: 'output after the helper' });");
             await Task.Delay(300);
             d = await Js(DistanceJs);
-            Check($"8 helper steps do not make the chat lose the end ({d} px)", int.Parse(d) <= 8);
+            Check($"8 helper steps do not make the chat lose the end ({d} px)", Px(d) <= 8);
 
             await Js("(() => { const i = document.getElementById('input'); i.value = 'typing while the agent works\\n2\\n3\\n4\\n5\\n6'; i.dispatchEvent(new Event('input')); })()");
             await Task.Delay(300);
             await Js("onHost({ type: 'notice', text: 'output while the user types' })");
             await Task.Delay(300);
             d = await Js(DistanceJs);
-            Check($"a growing input box does not make the chat lose the end ({d} px)", int.Parse(d) <= 8);
+            Check($"a growing input box does not make the chat lose the end ({d} px)", Px(d) <= 8);
             await Js("(() => { const i = document.getElementById('input'); i.value = ''; i.dispatchEvent(new Event('input')); })(); onHost({ type: 'tasks', items: [] });");
 
             // a small scroll up (one wheel step of smooth scrolling) while output arrives must stop following
@@ -2700,7 +2893,7 @@ namespace PlsqlDevAgent.Harness
             await Js("onHost({ type: 'notice', text: 'output after a small scroll up' })");
             await Task.Delay(300);
             d = await Js(DistanceJs);
-            Check($"a small scroll up is respected, the next output does not pull the view down ({d} px)", int.Parse(d) >= 30);
+            Check($"a small scroll up is respected, the next output does not pull the view down ({d} px)", Px(d) >= 30);
         }
 
         /// <summary>Set by --screenshots: folder for the README images.</summary>
@@ -2716,7 +2909,10 @@ namespace PlsqlDevAgent.Harness
                 _chat = Plugin.Instance.ChatWindow;
                 for (int i = 0; i < 150 && !_chat.IsChatReady; i++) await Task.Delay(200);
                 await Js(AutoApproveJs);
+                // the database keeps the old body until the compile: the compile card shows the change, as in the IDE
+                MockIde.DatabaseSource = Editor.Text;
                 await SendAndWait("list_emps is slow, please fix it and compile the package.");
+                MockIde.DatabaseSource = null;
                 await Js("document.getElementById('messages').scrollTop = 0");
                 await Task.Delay(400);
                 await _chat.CapturePageAsync(Path.Combine(ScreenshotDir, "chat.png"));
@@ -2809,12 +3005,48 @@ namespace PlsqlDevAgent.Harness
                 await WaitIdle();
                 Check("rejected, so not executed: " + sql.Substring(0, Math.Min(20, sql.Length)), !_ide.ExecutedSql.Any(s => Plain(s).StartsWith(sql.Substring(0, Math.Min(20, sql.Length)))));
             }
-            int cards = int.Parse(await Js("document.querySelectorAll('.approval').length"));
+            int cards = int.Parse(await Js("document.querySelectorAll('.approval:not(.auto)').length"));
             await Submit("EXECSQL: insert into dept values (40, 'OPERATIONS', 'BOSTON')");
             await WaitIdle();
-            Check("a normal statement runs without a card when auto-approve is on",
-                _ide.ExecutedSql.Any(s => Plain(s).StartsWith("insert into dept values (40")) && int.Parse(await Js("document.querySelectorAll('.approval').length")) == cards);
-            _chat.ApplyConfigForTest(c => c.AutoApproveSql = false);
+            Check("a normal statement runs without asking when auto-approve is on",
+                _ide.ExecutedSql.Any(s => Plain(s).StartsWith("insert into dept values (40")) && int.Parse(await Js("document.querySelectorAll('.approval:not(.auto)').length")) == cards);
+            const string LastAutoCard = "(c => c ? c.innerText : '')([...document.querySelectorAll('.approval.auto')].pop())";
+            var shown = await Js(LastAutoCard);
+            Check("… but the statement is still shown, without buttons: " + shown.Split('\n').Last(),
+                shown.Contains("insert into dept values (40") && shown.Contains("Allowed automatically (setting “Auto Approve SQL”)")
+                && await Js("document.querySelector('.approval.auto button') ? 'buttons' : 'none'") == "none");
+
+            // "Auto Approve Editor Edits": the editor change is shown as a diff
+            _chat.ApplyConfigForTest(c => { c.AutoApproveSql = false; c.AutoApproveEditorEdits = true; });
+            Editor.Text = SampleCode;
+            await Submit("REWINDTEST one");
+            await WaitIdle();
+            var diff = await Js("(c => c ? [...c.querySelectorAll('.diff .del')].map(e => e.textContent).join('') + '|' + [...c.querySelectorAll('.diff .add')].map(e => e.textContent).join('') : '')" +
+                                "([...document.querySelectorAll('.approval.auto')].pop())");
+            Check("an automatically allowed editor edit is shown as a diff: " + diff.Replace("\n", " "),
+                Editor.Text.Contains("select e.empno") && diff.Split('|')[0].Contains("select *") && diff.Split('|').Last().Contains("select e.empno")
+                && (await Js(LastAutoCard)).Contains("“Auto Approve Editor Edits”"));
+            await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "auto-approved.png"));
+            _chat.ApplyConfigForTest(c => c.AutoApproveEditorEdits = false);
+
+            // "Always Allow" in a chat: the next statements of that kind run without a card, but each one is shown
+            await Js("document.getElementById('btnNew').click()");
+            await Task.Delay(600);
+            await Submit("EXECSQL: update emp set sal = sal where deptno = 20");
+            Check("first statement asks", await WaitForCard());
+            await Task.Delay(900);
+            await Js("document.querySelector('.approval:not(.done) button[data-a=\"always\"]').click()");
+            await WaitIdle();
+            await Submit("EXECSQL: update emp set sal = sal where deptno = 30");
+            bool askedAgain = await WaitForCard(3000);
+            await WaitIdle();
+            shown = await Js(LastAutoCard);
+            Check("after Always Allow the next statement runs without asking and is shown: " + shown.Split('\n').Last(),
+                !askedAgain && _ide.ExecutedSql.Any(s => Plain(s).StartsWith("update emp set sal = sal where deptno = 30"))
+                && shown.Contains("deptno = 30") && shown.Contains("Allowed automatically (“Always Allow” in this chat)")
+                && await Js("document.querySelectorAll('.approval.auto').length") == "1");
+            await Js("document.getElementById('btnNew').click()"); // a new chat forgets "Always Allow"
+            await Task.Delay(600);
             await Js(AutoApproveJs);
 
             // 4. local data: saved chats without tool results, full content, retention, history off
@@ -3202,7 +3434,7 @@ namespace PlsqlDevAgent.Harness
             for (int i = 0; i < 200 && _chat.IsBusy; i++) await Task.Delay(100);
             await Task.Delay(1000);
             var dist = await Js(DistanceJs);
-            Check($"after scrolling back down the chat follows to the end again (distance {dist} px)", int.Parse(dist) <= 8);
+            Check($"after scrolling back down the chat follows to the end again (distance {dist} px)", Px(dist) <= 8);
             Check("helper reports are returned in call order", (await Js("document.getElementById('messages').innerText")).Contains("Parallel reports in order: A,B,C"));
             await ScreenshotAsync(_chat, Path.Combine(_autoTestDir, "parallel.png"));
         }

@@ -73,7 +73,7 @@ namespace PlsqlDevAgent.UI
             _fallback = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Padding = new Padding(20), Visible = false };
             _lastDark = IsDark();
             // the PL/Pilot logo (before: PL/SQL Developer's icon)
-            try { Icon = WindowIcon(_lastDark) ?? Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            try { Icon = WindowIcon() ?? Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             _web = new GuardedWebView { Dock = DockStyle.Fill, DefaultBackgroundColor = BackgroundFor(_lastDark) };
             Controls.Add(_web);
             Controls.Add(_fallback);
@@ -234,8 +234,6 @@ namespace PlsqlDevAgent.UI
 
         private void ApplyTitleBarTheme(bool dark)
         {
-            // the logo in the title bar: light blue on a dark title bar
-            try { if (WindowIcon(dark) is Icon icon && !ReferenceEquals(Icon, icon)) Icon = icon; } catch { }
             if (!IsHandleCreated) return;
             try
             {
@@ -266,6 +264,7 @@ namespace PlsqlDevAgent.UI
                 core.Settings.IsStatusBarEnabled = false;
                 core.Settings.AreBrowserAcceleratorKeysEnabled = _config.DevTools;
                 core.Settings.IsZoomControlEnabled = true;
+                ApplyZoom();
                 core.WebMessageReceived += OnWebMessage;
                 core.NewWindowRequested += (s, e) => e.Handled = true;
                 core.NavigationStarting += (s, e) => { if (_ready) e.Cancel = true; };
@@ -281,6 +280,16 @@ namespace PlsqlDevAgent.UI
                 Log.Error("WebView2 init failed", ex);
                 ShowFallback(L.T("Could not start the chat view:\n{0}\n\nSee {1}", ex.Message, Log.FilePath));
             }
+        }
+
+        /// <summary>
+        /// The Size setting: the zoom of the whole chat page (like Ctrl + mouse wheel, which still works for the moment).
+        /// CSS pixels stay CSS pixels, so the page's layout needs no changes.
+        /// </summary>
+        private void ApplyZoom()
+        {
+            int percent = _config.UiScale > 0 ? _config.UiScale : AgentConfig.DefaultUiScale;
+            try { _web.ZoomFactor = Math.Max(50, Math.Min(300, percent)) / 100.0; } catch (Exception ex) { Log.Warn("Zoom: " + ex.Message); }
         }
 
         private void ShowFallback(string text)
@@ -313,22 +322,27 @@ namespace PlsqlDevAgent.UI
             }
         }
 
-        private static readonly Dictionary<bool, Icon> WindowIcons = new Dictionary<bool, Icon>();
+        private static readonly object WindowIconLock = new object();
+        private static Icon _windowIcon;
+        private static bool _windowIconLoaded;
 
-        /// <summary>The PL/Pilot logo for the title bar and the taskbar: brand blue, light blue on a dark title bar.</summary>
-        public static Icon WindowIcon(bool dark)
+        /// <summary>
+        /// The PL/Pilot logo for the title bar and the taskbar, in PL/Pilot's blue (#005fb8) on light and dark title bars
+        /// alike – the blue of the website (the user's choice).
+        /// </summary>
+        public static Icon WindowIcon()
         {
-            lock (WindowIcons)
+            lock (WindowIconLock)
             {
-                if (WindowIcons.TryGetValue(dark, out var icon)) return icon;
+                if (_windowIconLoaded) return _windowIcon;
+                _windowIconLoaded = true;
                 try
                 {
-                    using (var s = typeof(ChatForm).Assembly.GetManifestResourceStream(dark ? "icons/plpilot-dark.ico" : "icons/plpilot.ico"))
-                        icon = s != null ? new Icon(s) : null;
+                    using (var s = typeof(ChatForm).Assembly.GetManifestResourceStream("icons/plpilot.ico"))
+                        _windowIcon = s != null ? new Icon(s) : null;
                 }
-                catch (Exception ex) { Log.Warn("Window icon: " + ex.Message); icon = null; }
-                WindowIcons[dark] = icon;
-                return icon;
+                catch (Exception ex) { Log.Warn("Window icon: " + ex.Message); }
+                return _windowIcon;
             }
         }
 
@@ -388,6 +402,7 @@ namespace PlsqlDevAgent.UI
                         // the team settings may already name the server and the model
                         ["needsSetup"] = !File.Exists(AgentConfig.FilePath) && string.IsNullOrWhiteSpace(_config.Model),
                         ["config"] = _config.ToUiJson(),
+                        ["defaults"] = SettingsDefaults(),
                         ["commands"] = CommandsJson(),
                         ["prompts"] = new JArray(PromptHistory.Texts(_config)),
                         ["guard"] = GuardJson(),
@@ -489,6 +504,11 @@ namespace PlsqlDevAgent.UI
                         });
                         pending.Tcs.TrySetResult(new ApprovalResult { Approved = approved, AlwaysForSession = always, Feedback = feedback });
                     }
+                    break;
+
+                case "skip_tool":
+                    // the Skip button on a running step: only that tool call ends (it may have ended meanwhile)
+                    _session.SkipTool((string)msg["callId"]);
                     break;
 
                 case "open_diff":
@@ -1333,7 +1353,7 @@ namespace PlsqlDevAgent.UI
                 switch (type)
                 {
                     case "user": case "tool_start": case "tool_end": case "notice": case "error": case "info":
-                    case "attachments": case "compacted": case "applied": case "approval": case "approval_done":
+                    case "attachments": case "compacted": case "applied": case "approval": case "approval_done": case "approval_auto":
                     case "undo_done": case "restore_done": case "tasks": case "subtask_step": case "rewound":
                     case "question": case "question_done": case "user_queued": case "files_changed":
                         _events.Add(m.DeepClone());
@@ -1508,6 +1528,7 @@ namespace PlsqlDevAgent.UI
             {
                 _web.CoreWebView2.Settings.AreDevToolsEnabled = cfg.DevTools;
                 _web.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = cfg.DevTools;
+                ApplyZoom();
             }
             Post(new JObject { ["type"] = "settings_saved", ["context"] = ContextText(), ["commands"] = CommandsJson(), ["model"] = cfg.Model, ["lang"] = L.Lang }, false);
             ApplyTheme(true);
@@ -1638,12 +1659,22 @@ namespace PlsqlDevAgent.UI
 
         private void PostSettings()
         {
-            Post(new JObject { ["type"] = "settings", ["config"] = _config.ToUiJson(), ["defaultPrompt"] = SystemPrompt.DefaultBasePrompt }, false);
+            Post(new JObject { ["type"] = "settings", ["config"] = _config.ToUiJson(), ["defaults"] = SettingsDefaults(), ["defaultPrompt"] = SystemPrompt.DefaultBasePrompt }, false);
             PostMcpTeam(_config.McpConfigPath); // then the state of the servers
             PostRulesInfo(_config.CompanyRulesPath);
             PostSkills(null);
             PostTeamSettings();
             PostMemories(null);
+        }
+
+        /// <summary>
+        /// The values a setting has when the user has not changed it: the built-in defaults with the team settings
+        /// (settings.json) applied. The settings page marks what differs and offers to reset it.
+        /// </summary>
+        private static JObject SettingsDefaults()
+        {
+            try { return AgentConfig.Defaults().ToUiJson(); }
+            catch (Exception ex) { Log.Warn("Settings defaults: " + ex.Message); return new JObject(); }
         }
 
         /// <summary>The saved memory entries for the settings page (any thread).</summary>
@@ -2000,6 +2031,24 @@ namespace PlsqlDevAgent.UI
             });
             return tcs.Task;
         }
+
+        public void ApprovedAutomatically(string callId, ApprovalRequest request, bool bySetting) =>
+            Post(new JObject
+            {
+                ["type"] = "approval_auto",
+                ["callId"] = callId,
+                ["title"] = request.Title,
+                ["detail"] = request.Detail,
+                ["diff"] = request.Diff,
+                ["language"] = request.DetailLanguage,
+                ["text"] = bySetting
+                    ? L.T("Allowed automatically (setting “{0}”)", L.T(AutoApproveSetting(request.Category)))
+                    : L.T("Allowed automatically (“Always Allow” in this chat)"),
+            });
+
+        /// <summary>The setting that approves this kind of change without asking, as the settings page names it.</summary>
+        private static string AutoApproveSetting(string category) =>
+            category == "editor" ? "Auto Approve Editor Edits" : category == "file" ? "Auto Approve File Writes" : "Auto Approve SQL";
 
         /// <summary>Test hook for the harness: runs JavaScript in the chat page.</summary>
         public Task<string> ExecuteScriptAsync(string script) =>

@@ -32,6 +32,7 @@ namespace PlsqlDevAgent.Ide
         public virtual QueryResult GetResultGrid(int maxRows, EditorTarget window = null) => Inner.GetResultGrid(maxRows, window);
         public virtual ExecResult Execute(string sql) => Inner.Execute(sql);
         public bool IsExecutingSql => Inner.IsExecutingSql;
+        public string SessionSidSerial => Inner.SessionSidSerial;
         public string PendingTransaction => Inner.PendingTransaction;
         public event Action TransactionChanged { add => Inner.TransactionChanged += value; remove => Inner.TransactionChanged -= value; }
         public bool UsesOwnSession => Inner.UsesOwnSession;

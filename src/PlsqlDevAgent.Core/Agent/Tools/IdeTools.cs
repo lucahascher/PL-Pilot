@@ -120,18 +120,16 @@ namespace PlsqlDevAgent.Agent.Tools
 
         internal static async Task<string> ApplyToEditor(ToolContext ctx, EditorTarget window, IdeContext c, string before, string after, string title)
         {
-            var approval = ctx.Config.AutoApproveEditorEdits
-                ? ApprovalResult.Yes()
-                : await ctx.ApproveAsync(new ApprovalRequest
-                {
-                    Category = "editor",
-                    Title = $"{L.T(title)} — {c.WindowNameUi}",
-                    Diff = LineDiff.Unified(before, after),
-                    DiffLeftCaption = L.T("Current editor text"),
-                    DiffLeftText = before,
-                    DiffRightCaption = L.T("Proposed by agent"),
-                    DiffRightText = after,
-                });
+            var approval = await ctx.ApproveAsync(new ApprovalRequest
+            {
+                Category = "editor",
+                Title = $"{L.T(title)} — {c.WindowNameUi}",
+                Diff = LineDiff.Unified(before, after),
+                DiffLeftCaption = L.T("Current editor text"),
+                DiffLeftText = before,
+                DiffRightCaption = L.T("Proposed by agent"),
+                DiffRightText = after,
+            }, ctx.Config.AutoApproveEditorEdits);
             if (!approval.Approved) return approval.RejectionMessage;
             ctx.Ide.ReplaceEditorText(before, after, window);
             var undoId = EditJournal.Add(new EditJournal.Record { Kind = "editor", Label = c.WindowLabel, Before = before, After = after });

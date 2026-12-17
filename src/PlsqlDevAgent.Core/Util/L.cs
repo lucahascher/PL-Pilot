@@ -126,15 +126,15 @@ namespace PlsqlDevAgent.Util
             ["Not undone (cannot be undone automatically): {0}"] = "Nicht rückgängig gemacht (automatisch nicht möglich): {0}",
             ["Stopped. The last database statement is still running in the agent's session (it cannot be interrupted from a plug-in); the agent's next database access waits until it has finished."] =
                 "Gestoppt. Die letzte Datenbankanweisung läuft in der Sitzung des Agenten noch weiter (ein Plug-in kann sie nicht abbrechen); der nächste Datenbankzugriff des Agenten wartet, bis sie fertig ist.",
-            ["Reached {0} steps, continuing automatically ({1}/{2})."] = "{0} Schritte erreicht, wird automatisch fortgesetzt ({1}/{2}).",
+            ["Reached {0} steps, continuing automatically ({1})."] = "{0} Schritte erreicht, wird automatisch fortgesetzt ({1}).",
             ["Stopped after {0} steps. Send \"continue\" to let the agent go on."] = "Nach {0} Schritten angehalten. Mit „weiter“ arbeitet der Agent weiter.",
-            ["{0} open task(s), continuing automatically ({1}/{2})."] = "{0} offene Aufgabe(n), wird automatisch fortgesetzt ({1}/{2}).",
-            ["The model announced a step but did not run it, continuing automatically ({0}/{1})."] =
-                "Das Modell hat einen Schritt angekündigt, aber nicht ausgeführt – wird automatisch fortgesetzt ({0}/{1}).",
-            ["The answer was cut off at the answer length limit (Settings, Max Tokens: {0}), continuing automatically ({1}/{2})."] =
-                "Die Antwort wurde an der Längengrenze abgeschnitten (Einstellungen, Max. Tokens: {0}), wird automatisch fortgesetzt ({1}/{2}).",
-            ["The model was still thinking when it reached the answer length limit (Settings, Max Tokens: {0}); continuing automatically and asking it to think less ({1}/{2})."] =
-                "Das Modell hat noch nachgedacht, als es die Längengrenze der Antwort erreicht hat (Einstellungen, Max. Tokens: {0}); es geht automatisch weiter und soll kürzer nachdenken ({1}/{2}).",
+            ["{0} open task(s), continuing automatically ({1})."] = "{0} offene Aufgabe(n), wird automatisch fortgesetzt ({1}).",
+            ["The model announced a step but did not run it, continuing automatically ({0})."] =
+                "Das Modell hat einen Schritt angekündigt, aber nicht ausgeführt – wird automatisch fortgesetzt ({0}).",
+            ["The answer was cut off at the answer length limit (Settings, Max Tokens: {0}), continuing automatically ({1})."] =
+                "Die Antwort wurde an der Längengrenze abgeschnitten (Einstellungen, Max. Tokens: {0}), wird automatisch fortgesetzt ({1}).",
+            ["The model was still thinking when it reached the answer length limit (Settings, Max Tokens: {0}); continuing automatically and asking it to think less ({1})."] =
+                "Das Modell hat noch nachgedacht, als es die Längengrenze der Antwort erreicht hat (Einstellungen, Max. Tokens: {0}); es geht automatisch weiter und soll kürzer nachdenken ({1}).",
             ["The answer was cut off at the answer length limit (Settings, Max Tokens: {0}). The model's thinking counts too: raise the limit if your server allows it, or set 0 to let the server decide."] =
                 "Die Antwort wurde an der Längengrenze abgeschnitten (Einstellungen, Max. Tokens: {0}). Das Nachdenken des Modells zählt mit: Erhöhen Sie die Grenze, wenn Ihr Server das erlaubt, oder setzen Sie 0, dann entscheidet der Server.",
             ["The model returned an empty answer."] = "Das Modell hat eine leere Antwort geliefert.",
@@ -176,8 +176,8 @@ namespace PlsqlDevAgent.Util
             // chat window
             ["Please configure the LLM server and model first (Settings)."] = "Bitte zuerst LLM-Server und Modell konfigurieren (Einstellungen).",
             ["Deleted memory entries: {0}."] = "Gelöschte Einträge des Gedächtnisses: {0}.",
-            ["The agent asked whether to carry out the change; continuing automatically – the change is shown to you for approval ({0}/{1})."] =
-                "Der Agent hat gefragt, ob er die Änderung ausführen soll; es geht automatisch weiter – die Änderung wird Ihnen zur Zustimmung angezeigt ({0}/{1}).",
+            ["The agent asked whether to carry out the change; continuing automatically – the change is shown to you for approval ({0})."] =
+                "Der Agent hat gefragt, ob er die Änderung ausführen soll; es geht automatisch weiter – die Änderung wird Ihnen zur Zustimmung angezeigt ({0}).",
             ["replaces {0}"] = "ersetzt {0}",
             ["removes {0}"] = "entfernt {0}",
             ["The request ended before the agent read your queued message(s): they are back in the input box."] =
@@ -249,6 +249,11 @@ namespace PlsqlDevAgent.Util
             ["Could not start the chat view:\n{0}\n\nSee {1}"] = "Die Chat-Ansicht konnte nicht gestartet werden:\n{0}\n\nSiehe {1}",
             ["Allowed"] = "Zugelassen",
             ["Allowed (always for this chat)"] = "Zugelassen (immer in diesem Chat)",
+            ["Allowed automatically (“Always Allow” in this chat)"] = "Automatisch zugelassen („Immer zulassen“ in diesem Chat)",
+            ["Allowed automatically (setting “{0}”)"] = "Automatisch zugelassen (Einstellung „{0}“)",
+            ["Auto Approve Editor Edits"] = "Editor-Änderungen automatisch zulassen",
+            ["Auto Approve SQL"] = "SQL automatisch zulassen",
+            ["Auto Approve File Writes"] = "Dateiänderungen automatisch zulassen",
             ["Rejected"] = "Abgelehnt",
             ["Cancelled"] = "Abgebrochen",
             // approvals (titles, warnings, diff captions)
@@ -420,6 +425,11 @@ namespace PlsqlDevAgent.Util
             ["Lines {0}–{1}"] = "Zeilen {0}–{1}",
             ["Line {0}"] = "Zeile {0}",
             ["selection in {0}"] = "Auswahl im {0}",
+            ["To stop it, a user with the ALTER SYSTEM privilege can run {0}"] = "Abbrechen kann sie ein Benutzer mit dem Recht ALTER SYSTEM mit {0}",
+            ["To end it, a user with the ALTER SYSTEM privilege can run {0} (this also ends the agent's session)."] =
+                "Beenden kann sie ein Benutzer mit dem Recht ALTER SYSTEM mit {0} (das beendet auch die Sitzung des Agenten).",
+            ["{0} was skipped. Its database statement keeps running in the agent's session until Oracle finishes it; the agent's next database access waits for it."] =
+                "{0} wurde übersprungen. Seine Datenbankanweisung läuft in der Sitzung des Agenten weiter, bis Oracle sie beendet; der nächste Datenbankzugriff des Agenten wartet darauf.",
             ["{0} did not finish within {1} s, so the agent stopped waiting. The database statement keeps running in the agent's session until Oracle finishes it; the agent's next database access waits for it."] =
                 "{0} war nach {1} s nicht fertig, der Agent wartet nicht mehr darauf. Die Datenbankanweisung läuft in der Sitzung des Agenten weiter, bis Oracle sie beendet; der nächste Datenbankzugriff des Agenten wartet darauf.",
         };

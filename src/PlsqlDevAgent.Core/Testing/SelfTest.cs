@@ -1591,6 +1591,14 @@ namespace PlsqlDevAgent.Testing
                 await Tool(ctx, "get_object_source", new JObject { ["name"] = "emp_api", ["with_line_numbers"] = true }, "PACKAGE BODY");
                 await Tool(ctx, "get_object_source", new JObject { ["name"] = "dept", ["object_type"] = "TABLE" }, "CREATE TABLE");
                 await Tool(ctx, "search_source", new JObject { ["text"] = "dbms_output" }, "r.ename || ' ('");
+                // only in named objects; a name that does not exist and an object without a match are reported
+                await Tool(ctx, "search_source", new JObject { ["text"] = "dbms_output", ["name"] = "emp_api" }, "EMP_API (PACKAGE BODY) line");
+                await Tool(ctx, "search_source", new JObject { ["text"] = "dbms_output", ["name"] = "emp_api, pda_no_such_object" }, "No PL/SQL object PDA_NO_SUCH_OBJECT found");
+                await Tool(ctx, "search_source", new JObject { ["text"] = "pda_text_nowhere", ["name"] = "emp_api" }, ".EMP_API.");
+                // the agent's session as SID, SERIAL# (for the notice how an administrator cancels a statement that keeps running)
+                var sessionRow = await Task.Run(() => ide.Query("select sid || ', ' || serial# from v$session where sid = sys_context('userenv','sid')", 1));
+                var inVSession = sessionRow.Rows.Count > 0 ? sessionRow.Rows[0][0] : "(v$session not readable)";
+                Check($"the agent's session is known as SID, SERIAL# {ide.SessionSidSerial} (v$session: {inVSession})", ide.SessionSidSerial == inVSession);
                 await Tool(ctx, "execute_sql", new JObject { ["sql"] = "begin emp_api.list_emps(10); end;" }, "KING");
                 await Tool(ctx, "run_query", new JObject { ["sql"] = "select emp_api.dept_count(10) cnt from dual" }, "2");
 

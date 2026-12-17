@@ -40,6 +40,11 @@ namespace PlsqlDevAgent.Agent
         public int MaxSteps { get; set; } = 40;
         /// <summary>Prompt the agent to go on when it stops with open tasks, hits MaxSteps or is cut off.</summary>
         public bool AutoContinue { get; set; } = true;
+        /// <summary>
+        /// Stop continuing automatically after <see cref="MaxAutoContinues"/> times per request. Off by default (the user's
+        /// choice): the user watches the agent and stops it; a nudge still needs progress since the previous one.
+        /// </summary>
+        public bool LimitAutoContinues { get; set; } = false;
         public int MaxAutoContinues { get; set; } = 5;
         /// <summary>Model turns a helper agent (run_subtask) may use.</summary>
         public int SubtaskMaxSteps { get; set; } = 15;
@@ -167,6 +172,12 @@ namespace PlsqlDevAgent.Agent
         public string Theme { get; set; } = "auto";
         /// <summary>UI language: "auto" (PL/SQL Developer's language, then Windows), "en" or "de".</summary>
         public string Language { get; set; } = "auto";
+        /// <summary>
+        /// Size of the chat window's contents in percent (the WebView's zoom). 110 by default: the user found the
+        /// buttons at 100 % (VS Code's sizes) too small.
+        /// </summary>
+        public int UiScale { get; set; } = DefaultUiScale;
+        public const int DefaultUiScale = 110;
         public bool DevTools { get; set; } = false;
 
         [JsonProperty("ApiKeyProtected")]

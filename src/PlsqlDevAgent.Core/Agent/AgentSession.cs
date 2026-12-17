@@ -27,6 +27,11 @@ namespace PlsqlDevAgent.Agent
         void ToolStart(string callId, string toolName, string summary, string argumentsJson);
         void ToolEnd(string callId, bool ok, string result, JObject meta);
         Task<ApprovalResult> RequestApproval(string callId, ApprovalRequest request, CancellationToken ct);
+        /// <summary>
+        /// A change that runs without asking ("Always Allow" in this chat, or bySetting: a setting "Auto Approve …"): shown
+        /// like a decided approval card, so the user still sees what each step changes.
+        /// </summary>
+        void ApprovedAutomatically(string callId, ApprovalRequest request, bool bySetting);
         /// <summary>Shows a question with answer buttons (and a text field) and returns the user's answer.</summary>
         Task<string> AskUser(string callId, string question, string[] options, CancellationToken ct);
         void Attachments(JArray items);
@@ -104,6 +109,7 @@ namespace PlsqlDevAgent.Agent
             Config = config;
             // tool calls get their own copy with the call id (ExecuteToolAsync); these are the defaults outside a call
             _ctx = new ToolContext { Ide = ide, Config = config, RequestApproval = r => ApproveAsync(r, null), Guard = CurrentGuard, Mcp = Mcp };
+            _ctx.ShowApprovedAutomatically = (r, bySetting) => _ui.ApprovedAutomatically(null, r, bySetting);
             _ctx.SetTasks = SetTasks;
             _ctx.WindowExcluded = IsWindowExcluded;
             _ctx.ChangeTarget = new ToolContext.ChangeTargetHolder();
@@ -523,7 +529,7 @@ namespace PlsqlDevAgent.Agent
                     bool sqlStillRunning;
                     try { sqlStillRunning = _ide.IsExecutingSql; } catch { sqlStillRunning = false; }
                     _ui.Notice(sqlStillRunning
-                        ? L.T("Stopped. The last database statement is still running in the agent's session (it cannot be interrupted from a plug-in); the agent's next database access waits until it has finished.")
+                        ? L.T("Stopped. The last database statement is still running in the agent's session (it cannot be interrupted from a plug-in); the agent's next database access waits until it has finished.") + CancelHint()
                         : L.T("Stopped."));
                 }
                 catch (LlmException ex)
@@ -750,16 +756,16 @@ namespace PlsqlDevAgent.Agent
             if (_checkpoint != null) _checkpointMessages[_checkpoint] = (string)userMessage["content"];
 
             int continues = 0, stepsInRound = 0, lookupTurns = 0, focusNudges = 0, rawToolCalls = 0, turnsSinceTasks = 0, toolCallsInRequest = 0;
-            bool progressSinceNudge = true, memoryTouched = false, memoryNoted = false;
+            bool progressSinceNudge = true, memoryTouched = false, memoryNoted = false, permissionNudged = false;
             for (int step = 0; ; step++, stepsInRound++)
             {
                 if (stepsInRound >= Config.MaxSteps)
                 {
-                    if (Config.AutoContinue && !planMode && continues < Config.MaxAutoContinues)
+                    if (Config.AutoContinue && !planMode && MayContinue(continues))
                     {
                         continues++;
                         stepsInRound = 0;
-                        _ui.Notice(L.T("Reached {0} steps, continuing automatically ({1}/{2}).", Config.MaxSteps, continues, Config.MaxAutoContinues));
+                        _ui.Notice(L.T("Reached {0} steps, continuing automatically ({1}).", Config.MaxSteps, ContinueCount(continues)));
                     }
                     else
                     {
@@ -872,14 +878,17 @@ namespace PlsqlDevAgent.Agent
                     // open tasks, and the answer ends with a question to the user in its text (instead of ask_user)
                     bool askedUser = !cutOff && open.Count > 0 && EndsWithQuestion(turn.Content);
                     // "Soll ich diese Löschung durchführen?" – asking permission for the change (and often hiding a choice in it)
-                    bool asksPermission = !cutOff && open.Count == 0 && !guard.ReadOnly && AsksPermission(turn.Content);
+                    // once per request: asked again after the nudge, the question stands (and a model that repeats its whole
+                    // work before asking again – seen with the scripted demo – would otherwise loop up to the auto-continue limit)
+                    bool asksPermission = !cutOff && open.Count == 0 && !guard.ReadOnly && !permissionNudged && AsksPermission(turn.Content);
                     // the limit was reached while the model was still thinking: its thinking is not sent back, so "continue where
                     // you stopped" only made it think the same again (seen with gemma4:12b: two cut-offs of ~25,000 characters)
                     bool cutWhileThinking = cutOff && string.IsNullOrWhiteSpace(turn.Content) && turn.Reasoning.Length > 0;
-                    if (Config.AutoContinue && !planMode && !userWaiting && continues < Config.MaxAutoContinues && progressSinceNudge && (open.Count > 0 || cutOff || announced || asksPermission))
+                    if (Config.AutoContinue && !planMode && !userWaiting && MayContinue(continues) && progressSinceNudge && (open.Count > 0 || cutOff || announced || asksPermission))
                     {
                         continues++;
                         progressSinceNudge = false;
+                        if (asksPermission && !cutWhileThinking && !announced) permissionNudged = true;
                         var nudge = cutWhileThinking
                             ? $"{AutoContinuePrefix} Your thinking reached the output limit (max_tokens, {Config.MaxTokens} tokens) before you " +
                               "answered or called a tool, and it is lost. Do not think it all through again: decide on the next step from " +
@@ -904,14 +913,14 @@ namespace PlsqlDevAgent.Agent
                               "it with ask_user; if you are blocked, say exactly what you need, and if a task is no longer needed, mark it completed.";
                         _history.Add(new JObject { ["role"] = "user", ["content"] = nudge });
                         _ui.Notice(cutWhileThinking
-                            ? L.T("The model was still thinking when it reached the answer length limit (Settings, Max Tokens: {0}); continuing automatically and asking it to think less ({1}/{2}).", Config.MaxTokens.ToString("N0", L.Culture), continues, Config.MaxAutoContinues)
+                            ? L.T("The model was still thinking when it reached the answer length limit (Settings, Max Tokens: {0}); continuing automatically and asking it to think less ({1}).", Config.MaxTokens.ToString("N0", L.Culture), ContinueCount(continues))
                             : cutOff
-                            ? L.T("The answer was cut off at the answer length limit (Settings, Max Tokens: {0}), continuing automatically ({1}/{2}).", Config.MaxTokens.ToString("N0", L.Culture), continues, Config.MaxAutoContinues)
+                            ? L.T("The answer was cut off at the answer length limit (Settings, Max Tokens: {0}), continuing automatically ({1}).", Config.MaxTokens.ToString("N0", L.Culture), ContinueCount(continues))
                             : announced
-                            ? L.T("The model announced a step but did not run it, continuing automatically ({0}/{1}).", continues, Config.MaxAutoContinues)
+                            ? L.T("The model announced a step but did not run it, continuing automatically ({0}).", ContinueCount(continues))
                             : asksPermission
-                            ? L.T("The agent asked whether to carry out the change; continuing automatically – the change is shown to you for approval ({0}/{1}).", continues, Config.MaxAutoContinues)
-                            : L.T("{0} open task(s), continuing automatically ({1}/{2}).", open.Count, continues, Config.MaxAutoContinues));
+                            ? L.T("The agent asked whether to carry out the change; continuing automatically – the change is shown to you for approval ({0}).", ContinueCount(continues))
+                            : L.T("{0} open task(s), continuing automatically ({1}).", open.Count, ContinueCount(continues)));
                         continue;
                     }
                     if (cutOff)
@@ -1392,16 +1401,18 @@ namespace PlsqlDevAgent.Agent
             int timeoutSeconds = ToolTimeouts.Applies(tool) ? ToolTimeouts.Seconds(args, Config, tool.Name) : 0;
             args.Remove(ToolTimeouts.ParameterName);
             using (var timer = new ToolTimer(timeoutSeconds, requestCt))
+            using (TrackRunningCall(call.Id, call.Name, timer))
             {
                 callCtx.Cancellation = timer.Token;
                 callCtx.TimeoutSeconds = timeoutSeconds;
-                // a call that ran out of time may go on in the background: it must not ask the user any more
-                callCtx.RequestApproval = r => timer.TimedOut
-                    ? Task.FromResult(new ApprovalResult { Approved = false, Feedback = "The tool call had already timed out." })
+                // a call that ran out of time or was skipped may go on in the background: it must not ask the user any more
+                callCtx.RequestApproval = r => timer.TimedOut || timer.Skipped
+                    ? Task.FromResult(new ApprovalResult { Approved = false, Feedback = timer.Skipped ? "The user had skipped this step." : "The tool call had already timed out." })
                     : timer.WhilePaused(() => ApproveAsync(r, call.Id));
+                callCtx.ShowApprovedAutomatically = (r, bySetting) => _ui.ApprovedAutomatically(call.Id, r, bySetting);
                 callCtx.RunSubtask = task => RunSubtaskAsync(task, call.Id, timer.Token);
                 callCtx.Progress = text => _ui.SubtaskStep(call.Id, text);
-                callCtx.AskUser = (question, options) => timer.TimedOut ? Task.FromResult<string>(null)
+                callCtx.AskUser = (question, options) => timer.TimedOut || timer.Skipped ? Task.FromResult<string>(null)
                     : timer.WhilePaused(() => _ui.AskUser(call.Id, question, options, requestCt));
                 if (!_ide.UsesOwnSession) callCtx.ResetSchemaCache(); // the user's windows share the session and may have switched the schema
                 // a change runs only in the session it was checked (and later approved) for: after a connection change its
@@ -1411,6 +1422,20 @@ namespace PlsqlDevAgent.Agent
                 {
                     result = await timer.RunAsync(() => tool.ExecuteAsync(args, callCtx)).ConfigureAwait(false);
                 }
+                catch (OperationCanceledException) when (timer.Skipped)
+                {
+                    // the user's Skip button: only this call ends, the request goes on with the model
+                    bool sqlRunning;
+                    try { sqlRunning = _ide.IsExecutingSql; } catch { sqlRunning = false; }
+                    Log.Info($"Tool {call.Name} skipped by the user" + (sqlRunning ? " (its statement keeps running in the agent's session)" : ""));
+                    result = Db.Truncate(ToolTimeouts.SkippedMessage(call.Name, sqlRunning), tool.OutputLimit(Config));
+                    if (sqlRunning)
+                        _ui.Notice(L.T("{0} was skipped. Its database statement keeps running in the agent's session until Oracle finishes it; the agent's next database access waits for it.", call.Name) + CancelHint());
+                    var meta = callCtx.UiMeta ?? new JObject();
+                    meta["skipped"] = true;
+                    _ui.ToolEnd(call.Id, false, result, meta);
+                    return result;
+                }
                 catch (OperationCanceledException) when (timer.TimedOut)
                 {
                     bool sqlRunning;
@@ -1418,7 +1443,7 @@ namespace PlsqlDevAgent.Agent
                     Log.Warn($"Tool {call.Name} timed out after {timeoutSeconds} s" + (sqlRunning ? " (its statement keeps running in the agent's session)" : ""));
                     result = ToolTimeouts.Message(call.Name, timeoutSeconds, sqlRunning, Config);
                     if (sqlRunning)
-                        _ui.Notice(L.T("{0} did not finish within {1} s, so the agent stopped waiting. The database statement keeps running in the agent's session until Oracle finishes it; the agent's next database access waits for it.", call.Name, timeoutSeconds));
+                        _ui.Notice(L.T("{0} did not finish within {1} s, so the agent stopped waiting. The database statement keeps running in the agent's session until Oracle finishes it; the agent's next database access waits for it.", call.Name, timeoutSeconds) + CancelHint());
                     result = Db.Truncate(result, tool.OutputLimit(Config));
                     _ui.ToolEnd(call.Id, false, result, callCtx.UiMeta);
                     return result;
@@ -1444,18 +1469,81 @@ namespace PlsqlDevAgent.Agent
                 if (timer.TimedOut)
                     result = (result ?? "") + $"\n\n[Note from PL/Pilot: this call reached its timeout of {timeoutSeconds} s ({ToolTimeouts.ParameterName}); " +
                              "a cancelled or incomplete result above is due to that.]";
+                else if (timer.Skipped)
+                    result = (result ?? "") + "\n\n[Note from PL/Pilot: the user skipped this call while it was ending; a cancelled or incomplete result above is due to that.]";
                 result = Db.Truncate(result ?? "", tool.OutputLimit(Config));
                 _ui.ToolEnd(call.Id, ok, result, callCtx.UiMeta);
                 return result;
             }
         }
 
+        /// <summary>
+        /// For the notices about a statement that keeps running: how a user with the ALTER SYSTEM privilege stops it
+        /// ("" if the agent's session is not known). From Oracle 18c CANCEL SQL stops only the statement and the session
+        /// stays usable; before, only KILL SESSION exists.
+        /// </summary>
+        private string CancelHint()
+        {
+            string id;
+            try { id = _ide.SessionSidSerial; } catch { id = null; }
+            if (string.IsNullOrEmpty(id)) return "";
+            int major = Database(load: false)?.Major ?? 0;
+            return major > 0 && major < 18
+                ? " " + L.T("To end it, a user with the ALTER SYSTEM privilege can run {0} (this also ends the agent's session).", $"ALTER SYSTEM KILL SESSION '{id}';")
+                : " " + L.T("To stop it, a user with the ALTER SYSTEM privilege can run {0}", $"ALTER SYSTEM CANCEL SQL '{id}';");
+        }
+
+        // ------------------------------------------------------------------ skipping a running step
+
+        private readonly ConcurrentDictionary<string, RunningCall> _runningCalls = new ConcurrentDictionary<string, RunningCall>();
+
+        /// <summary>A tool call that runs now: the Skip button on its line can end it.</summary>
+        private sealed class RunningCall : IDisposable
+        {
+            public string Id, Tool;
+            public ToolTimer Timer;
+            public ConcurrentDictionary<string, RunningCall> Owner;
+            public void Dispose() => Owner.TryRemove(Id, out _);
+        }
+
+        private IDisposable TrackRunningCall(string id, string tool, ToolTimer timer)
+        {
+            var running = new RunningCall { Id = id, Tool = tool, Timer = timer, Owner = _runningCalls };
+            _runningCalls[id] = running;
+            return running;
+        }
+
+        /// <summary>
+        /// The user skips a running step: the agent stops waiting for this tool call only (an approval card of it is
+        /// withdrawn), the model is told and the request goes on. A database statement cannot be interrupted from a plug-in:
+        /// it finishes in the background. False: the call has ended already or cannot be skipped (a question to the user).
+        /// </summary>
+        public bool SkipTool(string callId)
+        {
+            if (callId == null || !_runningCalls.TryGetValue(callId, out var running) || running.Tool == AskUserTool.ToolName) return false;
+            Log.Info($"The user skips {running.Tool} ({callId})");
+            foreach (var open in _openApprovals.Keys)
+            {
+                if (open.CallId != callId) continue;
+                open.Reason = "the user skipped this step.";
+                try { open.Cancel.Cancel(); }
+                catch (ObjectDisposedException) { } // answered meanwhile
+            }
+            running.Timer.Skip();
+            return true;
+        }
+
         private async Task<ApprovalResult> ApproveAsync(ApprovalRequest request, string callId)
         {
             bool alwaysAsk = request.AlwaysAsk || request.Category.EndsWith("-destructive");
             if (!alwaysAsk && _alwaysAllow.Contains(request.Category))
-                return StillAllowed(request) is string blockedNow ? ApprovalResult.NotExecuted(blockedNow) : ApprovalResult.Yes();
-            var open = new OpenApproval { Category = request.Category };
+            {
+                if (StillAllowed(request) is string blockedNow) return ApprovalResult.NotExecuted(blockedNow);
+                // the change is still shown (not the question before a slow query: nothing changes there)
+                if (IsChangeApproval(request.Category)) _ui.ApprovedAutomatically(callId, request, false);
+                return ApprovalResult.Yes();
+            }
+            var open = new OpenApproval { Category = request.Category, CallId = callId };
             _openApprovals[open] = true;
             ApprovalResult result;
             try
@@ -1490,6 +1578,8 @@ namespace PlsqlDevAgent.Agent
         private sealed class OpenApproval
         {
             public string Category;
+            /// <summary>The tool call that asks (null outside a call).</summary>
+            public string CallId;
             public readonly CancellationTokenSource Cancel = new CancellationTokenSource();
             /// <summary>Why the card was withdrawn (null: it was not).</summary>
             public volatile string Reason;
@@ -1526,6 +1616,13 @@ namespace PlsqlDevAgent.Agent
             if (guard.SharedSession && IsDatabaseApproval(request.Category)) return $"the agent is now {guard.Describe()}.";
             return null;
         }
+
+        /// <summary>Whether the agent may be continued automatically once more (no limit unless "Limit automatic continuations" is on).</summary>
+        private bool MayContinue(int continues) => !Config.LimitAutoContinues || continues < Config.MaxAutoContinues;
+
+        /// <summary>The count in the auto-continue notices: "2/5" with a limit, else "2".</summary>
+        private string ContinueCount(int continues) =>
+            Config.LimitAutoContinues ? continues + "/" + Config.MaxAutoContinues : continues.ToString(L.Culture);
 
         private const string PlanModeSwitchedReason =
             "the user switched to PLAN MODE while you were working. Change nothing from now on; finish investigating and present your plan.";

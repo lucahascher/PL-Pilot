@@ -59,7 +59,7 @@
 		{
 			icon: 'braces',
 			title: 'Works in your editor',
-			text: 'Edits the active SQL, Program, Test or Command window with a diff, opens objects and reads the result grid of your last query. Compiles and loops until the code compiles — with Oracle’s compiler warnings in view.',
+			text: 'Edits the active SQL, Program, Test or Command window with a diff, opens objects and reads the result grid of your last query. Select lines and ask “make this faster” — the selection goes with your message. Compiles and loops until the code compiles, with Oracle’s compiler warnings in view.',
 			tools: ['edit_editor', 'compile_plsql', 'get_result_grid']
 		},
 		{
@@ -87,15 +87,33 @@
 			tools: ['measure_sql', 'run_unit_tests']
 		},
 		{
+			icon: 'newfile',
+			title: 'Your source files, too',
+			text: 'Point it at your version-controlled project folder: it knows which file holds which package, whether the file matches the database, and asks whether a change goes to the database, the files or both. Changed files are listed at the end.',
+			tools: ['find_object_files', 'edit_file', 'search_files']
+		},
+		{
 			icon: 'checklist',
 			title: 'Handles real tasks',
 			text: 'A task list for multi-step work, Plan mode to investigate before anything changes, parallel helper agents for broad research and automatic context compaction for long sessions.',
 			tools: ['update_tasks', 'run_subtask']
 		},
 		{
+			icon: 'plan',
+			title: 'Steer it while it works',
+			text: 'Keep typing while the agent works: your message is read after its current step, without stopping the request. And when a decision is yours — which of two procedures, which duplicate rows to keep — it asks with answer buttons instead of guessing.',
+			tools: ['ask_user']
+		},
+		{
+			icon: 'history',
+			title: 'Remembers across chats',
+			text: 'How you work, which schema holds what, how you deploy and test: the agent keeps what it learned in one tidy memory for all chats and merges entries on the same topic. Say “remember …” or “forget …” to control it.',
+			tools: ['save_memory', 'read_memory']
+		},
+		{
 			icon: 'attach',
 			title: 'Reaches your other systems',
-			text: 'Connect MCP servers over HTTP — the ticket system, version control — and the agent reads the ticket and the commit history before it goes into the packages.',
+			text: 'Connect MCP servers over HTTP — the ticket system, version control — and the agent reads the ticket and the commit history before it goes into the packages. You choose which of a server’s tools it may use.',
 			tools: ['MCP over HTTP']
 		},
 		{
@@ -116,7 +134,7 @@
 		{
 			icon: 'shield',
 			title: 'Every change needs your approval',
-			text: 'Editor edits, file writes, compiles and statements arrive as a card with the SQL or a diff: Allow, Always Allow, Reject with feedback — or open it in PL/SQL Developer’s diff viewer.'
+			text: 'Editor edits, file writes, compiles and statements arrive as a card with the SQL or a diff: Allow, Always Allow, Reject with feedback — or open it in PL/SQL Developer’s diff viewer. Changes you allowed in advance still show their diff. An approval only counts for the connection it was shown for.'
 		},
 		{
 			icon: 'warning',
@@ -131,7 +149,7 @@
 		{
 			icon: 'account',
 			title: 'Your session stays yours',
-			text: 'The agent works in its own database session on a background thread: it never touches your transaction, and its uncommitted DML waits for your Commit or Rollback.'
+			text: 'The agent works in its own database session on a background thread: it never touches your transaction, and its uncommitted DML waits for your Commit or Rollback. Without a session of its own it only reads, unless you allow more.'
 		},
 		{
 			icon: 'rewind',
@@ -148,8 +166,8 @@
 	const privacy = [
 		'Prompts, code and query results go only to the LLM endpoint you configure.',
 		'No telemetry. The chat page cannot load anything from the internet.',
-		'The connection password is never read; the API key is encrypted for your Windows user.',
-		'Chat history on or off, with or without query results, kept as long as you decide.'
+		'The connection password is never read; the API key and MCP tokens are encrypted for your Windows user.',
+		'Chat history and the agent’s memory stay on your PC: on or off, kept as long as you decide.'
 	];
 
 	const servers: { name: string; url: string; note: string; plain?: boolean }[] = [
@@ -244,13 +262,9 @@
 			class="mx-auto grid grid-cols-1 max-w-6xl items-start gap-14 px-4 pt-16 pb-20 sm:px-6 sm:pt-24 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-16"
 		>
 			<div class="lg:pt-6">
-				<Logo variant="full" class="mb-8 h-20 sm:h-24" decorative={false} />
-				<p
-					class="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-sm text-brand-800 dark:border-brand-800 dark:bg-brand-950 dark:text-brand-200"
-				>
-					<Icon name="compass" class="size-4" />
-					Plug-in for PL/SQL Developer · Oracle SQL &amp; PL/SQL
-				</p>
+				<!-- a little higher and further towards the middle than the text below it (the user's choice) -->
+				<Logo variant="full" class="mb-8 -mt-4 h-20 max-[410px]:hidden sm:-mt-8 sm:ml-6 sm:h-24 lg:-mt-14 lg:ml-14" decorative={false} />
+
 				<h1
 					class="mt-6 text-4xl font-semibold tracking-tight text-balance text-neutral-950 sm:text-5xl lg:text-[3.5rem] lg:leading-[1.08] dark:text-white"
 				>
@@ -618,7 +632,7 @@
 						<h3 class="font-semibold text-neutral-950 dark:text-white">Rolling it out to a team?</h3>
 						<p class="mt-2 text-[15px] leading-relaxed text-neutral-600 dark:text-neutral-400">
 							<Rich
-								text={'Export your settings and put them next to `install.ps1` as `settings.json`, together with a team `mcp.json` and shared skills. Everyone starts with the same configuration.'}
+								text={'Export your settings and put them next to `install.ps1` as `settings.json`, together with a team `mcp.json` and shared skills. Everyone starts with the same configuration. For your IT: the zip contains a CycloneDX SBOM (`PLPilot.cdx.json`) for Dependency-Track.'}
 							/>
 						</p>
 						<a
