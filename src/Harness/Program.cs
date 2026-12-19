@@ -200,7 +200,7 @@ namespace PlsqlDevAgent.Harness
                     if (!string.IsNullOrEmpty(only))
                         await (Task)GetType().GetMethod(only, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(this, null);
                     else if (PlsqlDevAgent.Util.L.German) await GermanChecks();
-                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); await Release0100Checks(); await Release0110Checks(); await Release0120Checks(); }
+                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); await Release0100Checks(); await Release0110Checks(); await Release0120Checks(); await Release0140Checks(); }
                 }
 
                 var transcript = await chat.ExecuteScriptAsync("document.getElementById('messages').innerText");
@@ -493,8 +493,9 @@ namespace PlsqlDevAgent.Harness
             var small = new AgentConfig { ContextWindowTokens = 131072 };
             var large = new AgentConfig { ContextWindowTokens = 1048576 };
             var unscaled = new AgentConfig { ContextWindowTokens = 1048576, ScaleWithContextWindow = false };
-            Check($"limits for a 128k window stay as before ({small.ToolOutputLimit} / {small.ContextBudgetLimit}, dossier {small.ExploreOutputLimit})",
-                small.ToolOutputLimit == 40000 && small.ContextBudgetLimit == 300000 && small.ExploreOutputLimit > 60000 && small.ExploreOutputLimit < 80000);
+            // 0.14.0: the conversation budget stays inside the window (65 %), no longer at least 300,000 characters
+            Check($"limits for a 128k window: tool results as before, the conversation within the window ({small.ToolOutputLimit} / {small.ContextBudgetLimit}, dossier {small.ExploreOutputLimit})",
+                small.ToolOutputLimit == 40000 && small.ContextBudgetLimit == (int)(131072 * 2.8 * 0.65) && small.ExploreOutputLimit > 60000 && small.ExploreOutputLimit < 80000);
             Check($"a 1M window raises them ({large.ToolOutputLimit} / {large.ContextBudgetLimit}, dossier {large.ExploreOutputLimit})",
                 large.ToolOutputLimit > 140000 && large.ContextBudgetLimit > 1800000 && large.ExploreOutputLimit == 400000);
             Check("without scaling the configured values apply",
@@ -552,7 +553,8 @@ namespace PlsqlDevAgent.Harness
             var after = await Js("document.getElementById('limitsInfo').innerText");
             await Js("closeSettings()"); // not saved
             Check($"settings show the limits in effect ({before} → {after})",
-                before.StartsWith("In effect: tool results 40,000") && after.Contains("tool results 146,800") && after.Contains("object dossier 400,000"));
+                // the saved window is the mock's 65,536 tokens: a tool result may use at most 15 % of it (0.14.0)
+                before.StartsWith("In effect: tool results 27,525, conversation 119,275") && after.Contains("tool results 146,800") && after.Contains("object dossier 400,000"));
         }
 
         /// <summary>
@@ -2093,6 +2095,235 @@ namespace PlsqlDevAgent.Harness
             Check($"the / button opens the command list and it stays open (button keeps the focus: {keepsFocus}; list {slash})",
                 keepsFocus == "true" && parts[0] == "true" && parts[1] == "command" && parts[2] == "/" && int.TryParse(parts[3], out var shownCommands) && shownCommands > 0);
             await Js("closePopup(); document.getElementById('input').value = ''");
+        }
+
+        /// <summary>Calls an internal static method of the plug-in (SqlUtil, AgentSession helpers) for unit checks.</summary>
+        private static object Internal(string type, string method, params object[] args) =>
+            typeof(AgentConfig).Assembly.GetType(type).GetMethod(method, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(null, args);
+
+        /// <summary>
+        /// 0.14.0 (review against Claude Code): a busy or broken model connection is retried or continued, open tasks of an
+        /// earlier request do not take over a new one, a long request compacts its own steps, the size limits fit the context
+        /// window, COMMIT always asks, Always Allow covers one object, the approval card says why, Continue after Stop or an
+        /// error, the summary of what a request changed, and the setting "Explain as you work".
+        /// </summary>
+        private async Task Release0140Checks()
+        {
+            const string NoticesJs = "Array.from(document.querySelectorAll('.notice')).map(n => n.innerText).join(' | ')";
+            const string MessagesJs = "document.getElementById('messages').innerText";
+            const string EndbarPrimaryJs = "(document.querySelector('.endbar button.primary') || {}).innerText || ''";
+            var delays = OpenAiClient.RetryDelaysMs;
+            OpenAiClient.RetryDelaysMs = new[] { 200, 200, 200, 200 };
+            string text;
+            try
+            {
+                // 1. a busy server: 503 twice (Retry-After 1 s), then the answer – the request goes on and the notices say so
+                MockLlmServer.Err503Count = 0;
+                await NewChat();
+                await SendAndWait("ERR503 hello");
+                var notices = await Js(NoticesJs);
+                Check("a busy server (503) is asked again after its Retry-After, the request goes on: " + notices,
+                    MockLlmServer.Err503Count == 3 && notices.Contains("(503 Service Unavailable). Trying again in 1 s (attempt 2 of 5)") && notices.Contains("attempt 3 of 5")
+                    && (await Js(MessagesJs)).Contains("ANSWER-AFTER-RETRY") && await Js("String(document.querySelectorAll('.error').length)") == "0");
+
+                // 2. a request the server rejects (401) is not repeated; the end of the request offers Continue (the steps stay)
+                MockLlmServer.Err401Count = 0;
+                await NewChat();
+                await SendAndWait("ERR401 hello");
+                var error = await Js("[...document.querySelectorAll('.error')].map(e => e.innerText).join(' | ')");
+                Check($"a rejected request (401) is not repeated ({MockLlmServer.Err401Count} attempt), the error is shown and Continue offered ({await Js(EndbarPrimaryJs)})",
+                    MockLlmServer.Err401Count == 1 && error.Contains("401") && (await Js(EndbarPrimaryJs)).Contains("Continue"));
+
+                // 3. the connection breaks before anything of the answer arrived: simply sent again
+                MockLlmServer.DropEarlyCount = 0;
+                await NewChat();
+                await SendAndWait("DROPEARLY hello");
+                notices = await Js(NoticesJs);
+                Check("an answer that broke off before anything arrived is requested again: " + notices,
+                    MockLlmServer.DropEarlyCount == 2 && notices.Contains("Trying again") && (await Js(MessagesJs)).Contains("RECOVERED-EARLY") && !notices.Contains("during the answer"));
+
+                // 4. the connection breaks in the middle of the answer: the part stays, the agent is asked to continue
+                MockLlmServer.DropMidCount = 0;
+                await NewChat();
+                await SendAndWait("DROPMID hello");
+                notices = await Js(NoticesJs);
+                text = await Js(MessagesJs);
+                Check("an answer that broke off in the middle is kept and continued: " + notices,
+                    MockLlmServer.DropMidCount == 2 && notices.Contains("broke off during the answer") && text.Contains("FIRST-PART") && text.Contains("REST-OF-ANSWER")
+                    && MockLlmServer.LastMessagesJson.Contains("The connection to the model broke off while you were answering"));
+
+                // 5. a tool call the server could not parse (Ollama: 500 "invalid arguments in call to tool"): not retried as
+                //    an outage – the model is told and sends it again
+                MockLlmServer.ErrToolJsonCount = 0;
+                await NewChat();
+                await SendAndWait("ERRTOOLJSON change the package");
+                notices = await Js(NoticesJs);
+                Check("a tool call the server could not parse is not retried; the model is asked to send it again: " + notices,
+                    MockLlmServer.ErrToolJsonCount == 2 && !notices.Contains("Trying again") && notices.Contains("call of edit_object_source with arguments the server could not read")
+                    && (await Js(MessagesJs)).Contains("RESENT-OK") && await Js("String(document.querySelectorAll('.error').length)") == "0");
+            }
+            finally { OpenAiClient.RetryDelaysMs = delays; }
+
+            // 5. Stop with open tasks, then a question about something else: answered, the old tasks are not resumed;
+            //    "continue" resumes them, and the end bar offers Continue after the Stop
+            await NewChat();
+            await Submit("STALE1 two steps");
+            bool tasksShown = false;
+            for (int i = 0; i < 150 && !(tasksShown = (await Js("document.getElementById('tasks').textContent")).Contains("Old step 2")); i++) await Task.Delay(100);
+            await Task.Delay(800);
+            await Js("send({ type: 'stop' })");
+            await WaitIdle();
+            var afterStop = await Js(EndbarPrimaryJs);
+            await SendAndWait("STALE2 what is 2 + 2?");
+            text = await Js(MessagesJs);
+            var endAfterQuestion = await Js(EndbarPrimaryJs);
+            Func<string, string, bool> requested = (message, part) =>
+            {
+                lock (MockLlmServer.MainRequests) return MockLlmServer.MainRequests.Any(r => { var s = r.ToString(); return s.Contains(message) && s.Contains(part); });
+            };
+            bool noted = requested("STALE2 what is", "The task list of an earlier request still has open tasks (Old step 1; Old step 2)");
+            Check($"after Stop the end offers Continue ({afterStop}; tasks shown before Stop: {tasksShown})", tasksShown && afterStop.Contains("Continue"));
+            Check($"a new question with open tasks of the stopped request is answered without resuming them (answered {text.Contains("2 + 2 = 4.")}, " +
+                  $"resumed {text.Contains("RESUMED-OLD-TASKS")}, told about the tasks {noted}, end bar '{endAfterQuestion}')",
+                text.Contains("2 + 2 = 4.") && !text.Contains("RESUMED-OLD-TASKS") && noted && endAfterQuestion == "");
+            await SendAndWait("continue, STALE3");
+            text = await Js(MessagesJs);
+            bool toldToContinue = requested("continue, STALE3", "Continue with it.");
+            var tail = text.Length > 400 ? text.Substring(text.Length - 400) : text;
+            Check($"\"continue\" goes on with the open tasks until they are done (told to continue {toldToContinue}; end of chat: {tail.Replace("\n", " | ")})",
+                text.Contains("All old steps done.") && toldToContinue);
+            Check("continuations are recognized, other messages starting alike are not",
+                AgentSession.IsContinuation("continue") && AgentSession.IsContinuation("Weiter.") && AgentSession.IsContinuation("mach weiter, aber ohne Tests")
+                && AgentSession.IsContinuation("Execute the plan. Work through all tasks.") && AgentSession.IsContinuation("Führe den Plan aus. Arbeite alle Aufgaben ab.")
+                && AgentSession.IsContinuation("Continue where you stopped.") && AgentSession.IsContinuation("Mach dort weiter, wo du aufgehört hast.")
+                && !AgentSession.IsContinuation("Weiter unten ist noch ein Fehler") && !AgentSession.IsContinuation("Continuous integration fails, why?")
+                && !AgentSession.IsContinuation("what does continue do in PL/SQL?"));
+
+            // 6. a long request compacts its own earlier steps (small context window); the request text and the task list stay
+            var savedConfig = AgentConfig.Load();
+            _chat.ApplyConfigForTest(c => { c.ContextWindowTokens = 8000; c.DetectContextWindow = false; });
+            // large steps: small ones are not worth a summary (AgentSession.MinCompactChars)
+            Editor.Text = SampleCode + string.Concat(Enumerable.Range(1, 120).Select(i => $"-- line {i}: a comment that makes the editor text long\r\n"));
+            try
+            {
+                await NewChat();
+                await SendAndWait("COMPACTSTEPS read the context a few times");
+                text = await Js(MessagesJs);
+                // textContent: the summary sits in a closed <details>, which innerText does not render
+                var compacted = await Js("[...document.querySelectorAll('details.compacted')].map(d => d.textContent).join(' | ')");
+                bool finished = text.Contains("FINISHED-AFTER-COMPACTION"), summarized = MockLlmServer.LastProgressSummaryInput.Contains("The user's request:\nCOMPACTSTEPS"),
+                     block = MockLlmServer.LastUserContent.Contains("<compacted_progress>") && MockLlmServer.LastUserContent.Contains("COMPACTSTEPS read the context"),
+                     noticed = (await Js(NoticesJs)).Contains("Compacting the earlier steps of this request");
+                Check($"a long request compacts its own earlier steps and finishes (finished {finished}, summary input {summarized}, block {block}, notice {noticed}): " + compacted.Replace("\n", " "),
+                    finished && compacted.Contains("PROGRESS-SUMMARY") && summarized && block && noticed);
+            }
+            finally
+            {
+                _chat.ApplyConfigForTest(c => { c.ContextWindowTokens = savedConfig.ContextWindowTokens; c.DetectContextWindow = savedConfig.DetectContextWindow; });
+                Editor.Text = SampleCode;
+            }
+            var longArgs = new Newtonsoft.Json.Linq.JObject { ["text"] = new string('x', 5000), ["window"] = "EMP_API" }.ToString(Formatting.None);
+            var shorter = (string)Internal("PlsqlDevAgent.Agent.AgentSession", "ShortenArguments", longArgs);
+            Check("long arguments of older tool calls are shortened and stay valid JSON",
+                shorter != null && shorter.Length < 600 && (string)Newtonsoft.Json.Linq.JObject.Parse(shorter)["window"] == "EMP_API");
+
+            // 7. the size limits fit the context window: shrink for small windows, grow for large ones; 128k as before for tool results
+            Func<int, AgentConfig> window = w => new AgentConfig { ContextWindowTokens = w };
+            double chars32 = 32768 * 2.8;
+            Check($"size limits fit a 32k window (tool result {window(32768).ToolOutputLimit:N0}, conversation {window(32768).ContextBudgetLimit:N0}, dossier {window(32768).ExploreOutputLimit:N0} of {chars32:N0} characters)",
+                window(32768).ToolOutputLimit <= chars32 * 0.15 + 1 && window(32768).ContextBudgetLimit <= chars32 * 0.65 + 1 && window(32768).ExploreOutputLimit <= chars32 * 0.25 + 1
+                && window(131072).ToolOutputLimit == 40000 && window(131072).ContextBudgetLimit <= 131072 * 2.8 * 0.65 + 1
+                && window(1048576).ContextBudgetLimit > 1000000 && window(1048576).ExploreOutputLimit == 400000
+                && new AgentConfig { ContextWindowTokens = 32768, ScaleWithContextWindow = false }.ContextBudgetLimit == 300000);
+
+            // 8. COMMIT and ROLLBACK always ask (also with Auto Approve SQL); ON COMMIT of a temporary table is no commit
+            Func<string, string> sensitive = s => (string)Internal("PlsqlDevAgent.Agent.SqlUtil", "SensitiveReason", s);
+            Check("COMMIT / ROLLBACK (also inside a block) always ask; ON COMMIT and ROLLBACK TO SAVEPOINT do not",
+                sensitive("commit") != null && sensitive("commit work") != null && sensitive("begin update emp set sal = sal where empno = 1; commit; end;") != null
+                && sensitive("rollback") != null && sensitive("rollback to savepoint a") == null
+                && sensitive("create global temporary table t (x number) on commit preserve rows") == null && sensitive("update emp set sal = sal where empno = 1") == null);
+            await Js("clearInterval(window.__autoApprove)");
+            _chat.ApplyConfigForTest(c => c.AutoApproveSql = true);
+            try
+            {
+                await NewChat();
+                await Submit("EXECSQL: commit");
+                bool asked = await WaitForCard();
+                var card = asked ? await Js("document.querySelector('.approval:not(.done)').innerText") : "";
+                Check("COMMIT asks despite Auto Approve SQL, without Always Allow: " + card.Replace("\n", " | "),
+                    asked && card.Contains("commits the open transaction") && !card.Contains("Always Allow"));
+                await Task.Delay(800);
+                if (asked) await Js("document.querySelector('.approval:not(.done) button[data-a=\"no\"]').click()");
+                await WaitIdle();
+            }
+            finally { _chat.ApplyConfigForTest(c => c.AutoApproveSql = false); }
+
+            // 9. Always Allow covers the same kind of change of the same object; the tooltip says what; the card says why
+            Func<string, string> scope = s => (string)Internal("PlsqlDevAgent.Agent.SqlUtil", "ApprovalScope", s);
+            Check($"approval scopes: {scope("update scott.emp e set sal = 1 where empno = 1")}, {scope("insert into emp values (1)")}, {scope("alter table emp add (x number)")}, " +
+                  $"{scope("create or replace package body emp_api is end;")}, {scope("begin null; end;")}",
+                scope("update scott.emp e set sal = 1 where empno = 1") == "sql:dml:SCOTT.EMP" && scope("insert into emp values (1)") == "sql:dml:EMP"
+                && scope("merge into emp t using dual on (1 = 0) when not matched then insert (empno) values (1)") == "sql:dml:EMP"
+                && scope("alter table emp add (x number)") == "sql:ddl:EMP" && scope("create or replace package body emp_api is end;") == "sql:compile:EMP_API"
+                && scope("begin null; end;") == "sql:plsql" && scope("comment on table emp is 'x'") == "sql:ddl:EMP");
+            await NewChat();
+            await Submit("TOOL: execute_sql {\"sql\":\"update emp set sal = sal where deptno = 20\",\"reason\":\"REASON-LINE: keeps the salaries as they are.\"}");
+            Check("first UPDATE of EMP asks", await WaitForCard());
+            var why = await Js("(document.querySelector('.approval:not(.done) .why') || {}).innerText || ''");
+            var tip = await Js("(document.querySelector('.approval:not(.done) button[data-a=\"always\"]') || {}).title || ''");
+            var input = await Js("[...document.querySelectorAll('details.tool pre')].map(p => p.innerText).pop() || ''");
+            Check($"the card says why ({why}), Always Allow says what it allows ({tip}), the reason is not part of the tool's input",
+                why.Contains("Why:") && why.Contains("REASON-LINE") && tip.Contains("INSERT, UPDATE and MERGE on EMP") && !input.Contains("REASON-LINE"));
+            await Task.Delay(900);
+            await Js("document.querySelector('.approval:not(.done) button[data-a=\"always\"]').click()");
+            await WaitIdle();
+            await Submit("EXECSQL: update emp set sal = sal where deptno = 30");
+            bool askedEmp = await WaitForCard(3000);
+            await WaitIdle();
+            await Submit("EXECSQL: update dept set loc = loc where deptno = 10");
+            bool askedDept = await WaitForCard(5000);
+            Check($"after Always Allow for EMP another UPDATE of EMP runs (asked: {askedEmp}), an UPDATE of DEPT still asks (asked: {askedDept})",
+                !askedEmp && askedDept && _ide.ExecutedSql.Any(s => Plain(s).StartsWith("update emp set sal = sal where deptno = 30")));
+            if (askedDept) { await Task.Delay(800); await Js("document.querySelector('.approval:not(.done) button[data-a=\"no\"]').click()"); }
+            await WaitIdle();
+            var tools = Newtonsoft.Json.Linq.JArray.Parse(MockLlmServer.LastRequestToolsJson);
+            Func<string, bool> hasReason = name => tools.Any(t => (string)t["function"]["name"] == name && t["function"]["parameters"]["properties"]["reason"] != null);
+            Check("tools that change something take a reason, read-only tools do not",
+                hasReason("execute_sql") && hasReason("edit_editor") && hasReason("compile_plsql") && !hasReason("run_query") && !hasReason("get_editor_text")
+                && MockLlmServer.LastSystemPrompt.Contains("Every tool that changes something takes reason"));
+            await Js(AutoApproveJs);
+
+            // 10. the summary of a request's changes: an editor edit and a statement are listed together at the end
+            Editor.Text = SampleCode;
+            await NewChat();
+            await SendAndWait("TOOL: edit_editor {\"old_string\":\"select *\",\"new_string\":\"select e.*\"}\n" +
+                              "TOOL: execute_sql {\"sql\":\"update emp set sal = sal where deptno = 10\"}");
+            var summary = await Js("(() => { const c = [...document.querySelectorAll('.filesum')].pop(); return c ? c.innerText : ''; })()");
+            Check("at the end a request with several changes lists them: " + summary.Replace("\n", " | "),
+                summary.Contains("Changes of this request") && summary.Contains("editor window edited") && (summary.Contains("uncommitted") || summary.Contains("executed"))
+                && !summary.Contains("Open all"));
+            Editor.Text = SampleCode;
+
+            // 11. "Explain as you work": its rules go into the system prompt only when it is on (off by default); the prompt's
+            //     compile advice no longer asks for the whole unit
+            Check("Explain as You Work is off by default and the prompt asks for edit_object_source / from_editor instead of the whole unit",
+                !new AgentConfig().ExplainChanges && !MockLlmServer.LastSystemPrompt.Contains("# Explain as you work")
+                && !MockLlmServer.LastSystemPrompt.Contains("using the complete CREATE OR REPLACE source") && MockLlmServer.LastSystemPrompt.Contains("compile_plsql from_editor=true")
+                && !MockLlmServer.LastSystemPrompt.Contains("measure_sql and compare_sql"));
+            _chat.ApplyConfigForTest(c => c.ExplainChanges = true);
+            await NewChat();
+            await SendAndWait("Answer briefly: EXPLAIN");
+            Check("with Explain as You Work the rules are in the system prompt and a reminder in the request",
+                MockLlmServer.LastSystemPrompt.Contains("# Explain as you work") && MockLlmServer.LastSystemPrompt.Contains("Worth knowing")
+                && MockLlmServer.LastUserContent.Contains("Note: Explain as you work is on"));
+            _chat.ApplyConfigForTest(c => c.ExplainChanges = false);
+            Plugin.Instance.OnMenuClick(Bootstrap.MiSettings);
+            await Task.Delay(800);
+            await Js("document.querySelector('#settingsHome .s-home-row[data-sec=\"agent\"]').click()");
+            var explainSetting = await Js("String(document.getElementById('ExplainChanges').checkVisibility()) + '|' + document.getElementById('ExplainChanges').checked");
+            await Js("closeSettings()");
+            Check("the setting is in the Agent section: " + explainSetting, explainSetting == "true|false");
         }
 
         /// <summary>Tool names offered in the most recent main-agent request (any request, not only scripted flows).</summary>

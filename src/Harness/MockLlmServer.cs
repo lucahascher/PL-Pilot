@@ -20,6 +20,10 @@ namespace PlsqlDevAgent.Harness
         private readonly TcpListener _listener;
         public int Port { get; }
         public int Requests;
+        /// <summary>0.14.0 failure scenarios: how often each was requested (reset by the checks).</summary>
+        public static int Err503Count, Err401Count, DropEarlyCount, DropMidCount, ErrToolJsonCount;
+        /// <summary>The user message of the last request to summarize the steps of a request (compaction inside a request).</summary>
+        public static string LastProgressSummaryInput = "";
         /// <summary>Requests that announced "Expect: 100-continue" (the client then waits before sending the body).</summary>
         public static int ExpectContinueRequests;
 
@@ -77,6 +81,49 @@ namespace PlsqlDevAgent.Harness
                 }
 
                 if (headerLines.Any(l => l.StartsWith("Expect:", StringComparison.OrdinalIgnoreCase))) Interlocked.Increment(ref ExpectContinueRequests);
+
+                // 0.14.0 – a server that fails: busy twice (503, then fine), rejects the request (400), drops the connection
+                // before anything arrived (DROPEARLY) or in the middle of the answer (DROPMID); each only on the first attempts
+                if (body.Contains("ERR503") && Interlocked.Increment(ref Err503Count) <= 2)
+                {
+                    await WriteAll(stream, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nRetry-After: 1\r\nConnection: close\r\n\r\n" +
+                                           "{\"error\":{\"message\":\"model is overloaded\"}}");
+                    return;
+                }
+                // (401, not 400: a 400 makes the client try once more without stream_options and stop asking for usage data)
+                if (body.Contains("ERR401"))
+                {
+                    Interlocked.Increment(ref Err401Count);
+                    await WriteAll(stream, "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"error\":{\"message\":\"invalid API key ERR401\"}}");
+                    return;
+                }
+                // Ollama, when the model wrote a tool call with broken JSON arguments (seen with gemma4:12b)
+                if (body.Contains("ERRTOOLJSON") && Interlocked.Increment(ref ErrToolJsonCount) == 1)
+                {
+                    await WriteAll(stream, "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" +
+                        "{\"error\":{\"message\":\"invalid arguments in call to tool \\\"edit_object_source\\\": invalid character ']' looking for beginning of value\\nrepair failed to produce valid JSON arguments\"}}");
+                    return;
+                }
+                if (body.Contains("DROPEARLY") && Interlocked.Increment(ref DropEarlyCount) == 1)
+                {
+                    await WriteAll(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+                    return;
+                }
+                if (body.Contains("DROPMID") && Interlocked.Increment(ref DropMidCount) == 1)
+                {
+                    await WriteAll(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+                    foreach (var chunk in Text("FIRST-PART of the answer"))
+                        await WriteAll(stream, "data: " + chunk.ToString(Formatting.None) + "\n\n");
+                    return;
+                }
+                // the second step of STALE1 is slow: time to press Stop while the request has open tasks
+                // (a request the client gave up on meanwhile is not answered: recorded this late, it would look like the newest one)
+                if (body.Contains("STALE1") && !body.Contains("STALE2") && body.Contains("tool_call_id"))
+                {
+                    await Task.Delay(10000);
+                    try { if (client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0) return; }
+                    catch (Exception) { return; }
+                }
                 if (body.Contains("Task: PARALLEL research")) await Task.Delay(1500); // a slow model answer for the helpers
                 if (body.Contains("SLOWAFTERTOOL") && body.Contains("tool_call_id")) await Task.Delay(5000); // time to press Stop after a tool call
                 if (body.Contains("SLOWMODEL")) await Task.Delay(1500); // time to switch windows while the request runs
@@ -112,6 +159,12 @@ namespace PlsqlDevAgent.Harness
             var calls = messages.OfType<JObject>().Where(m => m["tool_calls"] != null).SelectMany(m => m["tool_calls"]).Select(c => (string)c["function"]["name"]).ToList();
             int taskUpdates = calls.Count(c => c == "update_tasks");
 
+            // the steps of the current request are compacted (0.14.0)
+            if (system.StartsWith("You summarize the progress"))
+            {
+                LastProgressSummaryInput = (string)messages[1]["content"] ?? "";
+                return Final("PROGRESS-SUMMARY: the agent read the IDE context several times; nothing is changed yet.");
+            }
             if (system.StartsWith("You summarize")) return null;
             if (system.StartsWith("You are a research helper"))
             {
@@ -127,6 +180,28 @@ namespace PlsqlDevAgent.Harness
                     ? ToolCall("sub_1", "search_source", new JObject { ["text"] = "EMP" })
                     : Final($"Findings{label}: table EMP is used in EMP_API.list_emps (line 4).");
             }
+
+            // 0.14.0: failures of the server (see Handle), open tasks of an earlier request, compaction inside a request
+            var lastContent = (string)last["content"] ?? "";
+            if (request.Contains("DROPMID"))
+                return role == "user" && lastContent.StartsWith("[auto-continue] The connection to the model broke off") ? Final("REST-OF-ANSWER") : Final("Answer complete.");
+            if (request.Contains("DROPEARLY")) return Final("RECOVERED-EARLY");
+            if (request.Contains("ERR503")) return Final("ANSWER-AFTER-RETRY");
+            if (request.Contains("STALE1"))
+                return role == "user" ? ToolCall("stale_1", "update_tasks", Tasks("in_progress|Old step 1", "pending|Old step 2")) : Final("Old work done.");
+            if (request.Contains("STALE2"))
+                return role == "user" && lastContent.StartsWith("[auto-continue]") ? Final("RESUMED-OLD-TASKS") : Final("2 + 2 = 4.");
+            if (request.Contains("STALE3"))
+            {
+                if (role == "user" && lastContent.StartsWith("[auto-continue]"))
+                    return ToolCall("stale_3", "update_tasks", Tasks("completed|Old step 1", "completed|Old step 2"));
+                return role == "tool" ? Final("All old steps done.") : Final("Working on the old steps.");
+            }
+            if (request.Contains("COMPACTSTEPS"))
+                return request.Contains("<compacted_progress>") ? Final("FINISHED-AFTER-COMPACTION")
+                    : ToolCall("cs_" + messages.Count, "get_editor_text", new JObject()); // the check fills the editor: large steps
+            // (the note is a user message of its own, so the "request" seen here is the note)
+            if (role == "user" && lastContent.StartsWith("[Note from PL/Pilot: the server could not parse the arguments")) return Final("RESENT-OK");
 
             // two read-only MCP lookups in one answer (they must run in parallel)
             if (request.Contains("MCPPARALLEL"))
@@ -298,7 +373,7 @@ namespace PlsqlDevAgent.Harness
                 bool done = messages.OfType<JObject>().Reverse().TakeWhile(m => (string)m["role"] != "user").Any(m => m["tool_calls"] != null);
                 return done ? Final("Raised the salaries of department 10 by 10 %. The change is not committed yet.")
                     : Text("I'll update the salaries of department 10 in a single statement.")
-                        .Concat(ToolCall("raise_1", "execute_sql", new JObject { ["sql"] = "update emp\n   set sal = round(sal * 1.1, 2)\n where deptno = 10", ["purpose"] = "Raise the salaries of department 10 by 10 %" }));
+                        .Concat(ToolCall("raise_1", "execute_sql", new JObject { ["sql"] = "update emp\n   set sal = round(sal * 1.1, 2)\n where deptno = 10", ["reason"] = "Raises the salaries of department 10 by 10 %, rounded to cents." }));
             }
 
             if (request.Contains("DMLTEST"))

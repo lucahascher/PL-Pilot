@@ -933,9 +933,12 @@ namespace PlsqlDevAgent.Agent.Tools
             // Also with "Auto Approve SQL": the card then shows what the step changed, without buttons
             var (diff, current, proposed) = DiffAgainstDatabase(ctx, parts);
             var title = L.T("Compile into database ({0}): {1}", ctx.Ide.GetContext().ConnectionLabel, SummarizeSource(source));
+            // "Always Allow" covers compiling these units again (the compile – fix – compile loop), not every other statement
+            var scope = changed.Count == parts.Count && changed.Count > 0 ? CompileScope(changed.Select(c => c.Owner + "." + c.Name))
+                : parts.Count == 1 ? ApprovalScope(PrepareStatement(parts[0])) : "sql:compile";
             var approval = await ctx.ApproveAsync(new ApprovalRequest
             {
-                Category = sensitive != null ? "sql-destructive" : "sql",
+                Category = sensitive != null ? "sql-destructive" : scope,
                 Title = title,
                 Detail = diff == null ? source.Replace("\r\n", "\n") : null,
                 Diff = diff,
@@ -1190,7 +1193,7 @@ namespace PlsqlDevAgent.Agent.Tools
             var sensitive = SensitiveUnitReason(after);
             var approval = await ctx.ApproveAsync(new ApprovalRequest
             {
-                Category = sensitive != null ? "sql-destructive" : "sql",
+                Category = sensitive != null ? "sql-destructive" : CompileScope(new[] { obj.Owner + "." + obj.Name }),
                 Title = L.T("Change in database ({0}): {1}", ctx.Ide.GetContext().ConnectionLabel, unit),
                 Diff = LineDiff.Unified(before, after),
                 DiffLeftCaption = L.T("{0} (database)", unit),
@@ -1217,9 +1220,10 @@ namespace PlsqlDevAgent.Agent.Tools
             "The user must approve it. DBMS_OUTPUT is returned. DML is not committed unless you execute COMMIT (only " +
             "do that if the user asked). For CREATE OR REPLACE of PL/SQL units prefer compile_plsql. The session is in the " +
             "user's schema: for objects of other schemas qualify the names (OWNER.NAME) instead of ALTER SESSION SET CURRENT_SCHEMA.";
+        // why the statement is needed goes into "reason" (added to every changing tool, see ChangeReason); an older
+        // "purpose" is still read
         public override JObject Parameters => Schema(
-            Req("sql", "string", "The statement or PL/SQL block."),
-            Opt("purpose", "string", "Short explanation shown to the user in the approval dialog."));
+            Req("sql", "string", "The statement or PL/SQL block."));
         public override bool Mutating => true;
         public override bool ChangesDatabase => true;
         public override string Summarize(JObject args) => RunQueryTool.OneLine(Str(args, "sql"));
@@ -1252,11 +1256,11 @@ namespace PlsqlDevAgent.Agent.Tools
             if (readOnlyQuery) return await QueryRunner.RunAsync(ctx, sql, Math.Min(50, ctx.Config.MaxQueryRows)).ConfigureAwait(false);
             var sensitive = SensitiveReason(sql);
 
-            var purpose = Str(args, "purpose");
             var approval = await ctx.ApproveAsync(new ApprovalRequest
             {
-                Category = sensitive != null ? "sql-destructive" : "sql",
-                Title = L.T("Execute in database ({0})", ctx.Ide.GetContext().ConnectionLabel) + (string.IsNullOrWhiteSpace(purpose) ? "" : ": " + purpose),
+                Category = sensitive != null ? "sql-destructive" : ApprovalScope(sql),
+                Title = L.T("Execute in database ({0})", ctx.Ide.GetContext().ConnectionLabel),
+                Reason = ctx.ChangeReason ?? ChangeReason.From(args), // "purpose" of a call outside the agent loop (self test)
                 Detail = sql.Replace("\r\n", "\n"),
                 Warning = sensitive != null ? L.T(sensitive) : null,
                 AlwaysAsk = sensitive != null,

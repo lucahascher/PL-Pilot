@@ -58,6 +58,7 @@ namespace PlsqlDevAgent.Testing
             else if (mode == "QUEUE-LLM") await QueueLlmRunAsync(plugin);
             else if (mode == "MEMORY-LLM") await MemoryLlmRunAsync(plugin);
             else if (mode == "ASK-LLM") await AskLlmRunAsync(plugin);
+            else if (mode == "REVIEW-LLM") await ReviewLlmRunAsync(plugin);
             else if (mode != null && mode.StartsWith("PROMPT-ONLY:")) await PromptOnlyRunAsync(plugin, mode.Substring("PROMPT-ONLY:".Length).Trim());
             else if (mode != null && mode.StartsWith("PLAY:")) await PlayRunAsync(plugin, mode.Substring("PLAY:".Length).Trim());
             else await RunAsync(plugin);
@@ -2580,6 +2581,176 @@ namespace PlsqlDevAgent.Testing
                     try
                     {
                         var created = await Task.Run(() => ide.Query($"select object_type, object_name from user_objects where object_id > {askRunStart} " +
+                            "and object_type in ('TABLE','VIEW','PROCEDURE','FUNCTION','PACKAGE','SEQUENCE','SYNONYM','TYPE') order by object_id desc", 100));
+                        foreach (var r in created.Rows)
+                        {
+                            Line($"Dropped what the run created: {r[0]} {r[1]}");
+                            await Task.Run(() => ide.Execute($"begin execute immediate 'drop {r[0].ToLowerInvariant()} \"{r[1]}\"{(r[0] == "TABLE" ? " purge" : "")}'; exception when others then null; end;"));
+                        }
+                    }
+                    catch (Exception ex) { Line("Cleanup failed: " + ex.Message); }
+                File.WriteAllText(Path.Combine(_dir, "report.md"), Report.ToString(), Encoding.UTF8);
+                await CloseIde();
+            }
+        }
+
+        /// <summary>
+        /// PLSQLDEVAGENT_AUTOTEST_PROMPT = "REVIEW-LLM": the 0.14.0 changes with the real model. (1) A change: does the model
+        /// give its reason (the "Why:" line of the approval card)? (2) Stop with open tasks, then a question about something
+        /// else: answered without resuming the old tasks; "continue" resumes them. (3) Explain as you work: "Why" notes and
+        /// "Worth knowing". (4) A long request with a small context window compacts its own steps and still finishes.
+        /// Approval cards are allowed (destructive ones rejected); question cards get their first option.
+        /// </summary>
+        private static string reviewRunStart;
+
+        private static async Task ReviewLlmRunAsync(Plugin plugin)
+        {
+            var ide = plugin.Ide;
+            var drops = new[] { "drop table pda_rv_orders purge", "drop table pda_rv_items purge", "drop procedure pda_rv_total", "drop procedure pda_rv_set_note" };
+            try
+            {
+                Line("# PL/Pilot 0.14.0 – reasons, open tasks, explanations, compaction (real model)");
+                CloseAllWindows();
+                reviewRunStart = await Task.Run(() => ide.Query("select nvl(max(object_id), 0) from user_objects", 1).Rows[0][0]);
+                foreach (var drop in drops)
+                    await Task.Run(() => ide.Execute("begin execute immediate '" + drop + "'; exception when others then null; end;"));
+                await Task.Run(() => ide.Execute("create table pda_rv_orders (id number primary key, amount number(10,2), status varchar2(10))"));
+                await Task.Run(() => ide.Execute("insert into pda_rv_orders select level, round(dbms_random.value(10, 500), 2), " +
+                                                 "case mod(level, 3) when 0 then 'OPEN' when 1 then 'PAID' else 'SHIPPED' end from dual connect by level <= 60"));
+                // wide rows for the compaction test: 50 rows (run_query's default) are about 10,000 characters
+                await Task.Run(() => ide.Execute("create table pda_rv_items (id number primary key, status varchar2(10), description varchar2(200))"));
+                await Task.Run(() => ide.Execute("insert into pda_rv_items select level, case mod(level, 3) when 0 then 'OPEN' when 1 then 'PAID' else 'SHIPPED' end, " +
+                                                 "rpad('Item ' || level || ' of the review test, a longer description to fill the row', 160, ' .') from dual connect by level <= 300"));
+                await Task.Run(() => ide.Execute("commit"));
+                await Task.Run(() => ide.Execute("create or replace procedure pda_rv_total(p_status in varchar2) is\n  l_total number := 0;\nbegin\n" +
+                                                 "  for r in (select * from pda_rv_orders) loop\n    if r.status = p_status then\n      l_total := l_total + r.amount;\n    end if;\n  end loop;\n" +
+                                                 "  dbms_output.put_line('Total ' || p_status || ': ' || l_total);\nend pda_rv_total;"));
+
+                plugin.OnMenuClick(Bootstrap.MiChat);
+                var chat = plugin.ChatWindow;
+                for (int i = 0; i < 150 && !chat.IsChatReady; i++) await Task.Delay(200);
+                UseTestModel(chat);
+                await chat.ExecuteScriptAsync(CarefulApprover());
+                // every approval card: its Why line (or none); question cards: answered with the first option
+                await chat.ExecuteScriptAsync(@"window.pdaWhy = []; window.pdaQuestions = []; setInterval(() => {
+                    document.querySelectorAll('.approval:not(.question)').forEach(c => { if (c.__why) return; c.__why = 1;
+                      const w = c.querySelector('.why'); window.pdaWhy.push((c.querySelector('.ahead') || c).innerText.split('\n')[0] + ' => ' + (w ? w.innerText : '(no reason)')); });
+                    const q = document.querySelector('.approval.question:not(.done)'); if (!q || q.__seen) return; q.__seen = 1;
+                    window.pdaQuestions.push(q.querySelector('.ahead').innerText);
+                    setTimeout(() => { const b = q.querySelector('button[data-i]'); if (b) b.click(); }, 1500);
+                  }, 300);");
+                async Task<string> Js(string script) => JsonConvert.DeserializeObject<object>(await chat.ExecuteScriptAsync(script) ?? "null")?.ToString() ?? "";
+                async Task<System.Collections.Generic.List<string>> JsList(string expr) =>
+                    JsonConvert.DeserializeObject<System.Collections.Generic.List<string>>(await chat.ExecuteScriptAsync("JSON.stringify(" + expr + " || [])") is string s && s.StartsWith("\"") ? JsonConvert.DeserializeObject<string>(s) : "[]");
+                const string Notices = "[...document.querySelectorAll('.notice')].map(n => n.innerText).join(' | ')";
+                const string LastAnswer = "(() => { const a = [...document.querySelectorAll('.msg.assistant .content')].pop(); return a ? a.innerText : ''; })()";
+                // sends a prompt; stopWhen (page expression) stops the request as soon as it is true
+                async Task<string> Run(string prompt, string file, string stopWhen = null, int minutes = 8)
+                {
+                    Line("\nPrompt: " + prompt);
+                    await chat.ExecuteScriptAsync("document.getElementById('input').value = " + JsonConvert.SerializeObject(prompt) + "; submit();");
+                    var sw = Stopwatch.StartNew();
+                    bool sawBusy = false;
+                    while (sw.Elapsed < TimeSpan.FromMinutes(minutes))
+                    {
+                        await Task.Delay(1000);
+                        if (chat.IsBusy) sawBusy = true;
+                        else if (sawBusy || sw.Elapsed > TimeSpan.FromSeconds(30)) break;
+                        if (stopWhen != null && chat.IsBusy && string.Equals(await Js("String(!!(" + stopWhen + "))"), "true", StringComparison.OrdinalIgnoreCase))
+                        {
+                            Line($"(stopped after {sw.Elapsed.TotalSeconds:0} s, as planned)");
+                            chat.StopForTest();
+                            stopWhen = null;
+                        }
+                    }
+                    if (chat.IsBusy) { Line($"(still working after {minutes} minutes: stopped)"); chat.StopForTest(); }
+                    for (int i = 0; i < 60 && chat.IsBusy; i++) await Task.Delay(500);
+                    await Task.Delay(1000);
+                    var t = await Js("document.getElementById('messages').innerText");
+                    File.WriteAllText(Path.Combine(_dir, file), t, Encoding.UTF8);
+                    var last = (await Js(LastAnswer)).Trim();
+                    Line($"Finished after {sw.Elapsed.TotalSeconds:0} s; tools: {ToolNames(t)}");
+                    Line("End of the last answer: " + (last.Length > 400 ? "…" + last.Substring(last.Length - 400) : last).Replace("\n", " "));
+                    return t;
+                }
+
+                // 1. a change: the approval card says why
+                await NewChatForTest(chat);
+                await Run("Procedure PDA_RV_TOTAL adds the amounts up in a loop over all rows. Rewrite it with a single SELECT SUM for the status and compile it.", "transcript-review-1.txt");
+                var why = await JsList("window.pdaWhy");
+                foreach (var w in why) Line("Card: " + w.Replace("\n", " "));
+                Check($"the model gave a reason on its change cards ({why.Count(w => !w.EndsWith("(no reason)"))} of {why.Count} cards)",
+                    why.Count > 0 && why.Any(w => !w.EndsWith("(no reason)")));
+
+                // 2. Stop with open tasks, then a question about something else, then "continue"
+                await NewChatForTest(chat);
+                await chat.ExecuteScriptAsync("window.pdaWhy = [];");
+                await Run("Add a column NOTE VARCHAR2(100) to PDA_RV_ORDERS, write a procedure PDA_RV_SET_NOTE(p_id, p_note) that sets it, compile it " +
+                          "and test it with one call for id 1. Plan the steps with your task list first.", "transcript-review-2a.txt",
+                          stopWhen: "document.querySelector('#tasks.show') && document.querySelectorAll('#tasks li').length >= 2", minutes: 6);
+                var tasksAtStop = await Js("document.getElementById('tasks').innerText");
+                Line("Task list at the Stop: " + tasksAtStop.Replace("\n", " | "));
+                var endbar = await Js("(document.querySelector('.endbar button.primary') || {}).innerText || ''");
+                int noticesBefore = (await Js(Notices)).Split(new[] { " | " }, StringSplitOptions.None).Length;
+                int cardsBefore = int.Parse(await Js("String(document.querySelectorAll('.approval:not(.question)').length)"));
+                _ = await Run("How many rows does PDA_RV_ORDERS have?", "transcript-review-2b.txt", minutes: 4);
+                var noticesAfter = (await Js(Notices)).Split(new[] { " | " }, StringSplitOptions.None).Skip(noticesBefore).ToList();
+                int cardsAfter = int.Parse(await Js("String(document.querySelectorAll('.approval:not(.question)').length)"));
+                Line("Notices of the question: " + string.Join(" | ", noticesAfter));
+                bool openTasks = tasksAtStop.Contains("0/") || tasksAtStop.Contains("1/") || tasksAtStop.Contains("2/") || tasksAtStop.Contains("3/");
+                Check($"after Stop the end offers Continue ({endbar})", endbar.Contains("Continue") || endbar.Contains("Weiter"));
+                Check($"a question after Stop with open tasks ({(openTasks ? "tasks were open" : "no task list yet")}) is answered without being driven back to them " +
+                      $"(automatic continuations: {noticesAfter.Count(n => n.Contains("continuing automatically") || n.Contains("automatisch fortgesetzt"))}, new change cards: {cardsAfter - cardsBefore})",
+                    !noticesAfter.Any(n => n.Contains("open task(s), continuing automatically") || n.Contains("offene Aufgabe(n), wird automatisch")) && cardsAfter == cardsBefore
+                    && System.Text.RegularExpressions.Regex.IsMatch(await Js(LastAnswer), @"\b60\b"));
+                cardsBefore = cardsAfter;
+                _ = await Run("continue", "transcript-review-2c.txt", minutes: 8);
+                cardsAfter = int.Parse(await Js("String(document.querySelectorAll('.approval:not(.question)').length)"));
+                var summary = await Js("(() => { const c = [...document.querySelectorAll('.filesum')].pop(); return c ? c.innerText : ''; })()");
+                Line("Change summary: " + (summary.Length == 0 ? "none" : summary.Replace("\n", " | ")));
+                Line("Task list after continue: " + (await Js("document.getElementById('tasks').innerText")).Replace("\n", " | "));
+                Check($"\"continue\" resumes the stopped work ({cardsAfter - cardsBefore} change cards)", cardsAfter > cardsBefore);
+                foreach (var w in await JsList("window.pdaWhy")) Line("Card: " + w.Replace("\n", " "));
+
+                // 3. Explain as you work
+                chat.ApplyConfigForTest(c => c.ExplainChanges = true);
+                await NewChatForTest(chat);
+                await Run("Why could PDA_RV_TOTAL be slow on a large table, and how would you fix it? Do not change anything.", "transcript-review-3.txt", minutes: 5);
+                var explained = await Js(LastAnswer);
+                Check("with Explain as You Work the answer has a \"Worth knowing\" part or \"Why\" notes",
+                    System.Text.RegularExpressions.Regex.IsMatch(explained, @"worth knowing|wissenswert|\bwhy\b:|warum:", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+                chat.ApplyConfigForTest(c => c.ExplainChanges = false);
+
+                // 4. a long request with a small context window: its earlier steps (large query results) are compacted, it
+                //    gets smaller, and the request still finishes
+                chat.ApplyConfigForTest(c => { c.ContextWindowTokens = 24000; c.DetectContextWindow = false; });
+                await NewChatForTest(chat);
+                await Run("Investigate PDA_RV_ITEMS step by step, one tool call per step: query its first 50 rows with all columns ordered by id, then " +
+                          "50 rows with status OPEN, then 50 with status PAID, then 50 with status SHIPPED, then describe the table, and then summarize " +
+                          "what the descriptions look like and how many rows each status has.", "transcript-review-4.txt", minutes: 10);
+                var compactNotices = await Js(Notices);
+                var finalAnswer = await Js(LastAnswer);
+                var compacted = await Js("[...document.querySelectorAll('details.compacted summary')].map(s => s.innerText).join(' | ')");
+                Line("Compactions: " + (compacted.Length == 0 ? "none" : compacted));
+                var sizes = System.Text.RegularExpressions.Regex.Matches(compacted, @"~([\d.,]+)k\s*→\s*~([\d.,]+)k").Cast<System.Text.RegularExpressions.Match>()
+                    .Select(m => (Before: double.Parse(m.Groups[1].Value.Replace(',', '.'), System.Globalization.CultureInfo.InvariantCulture),
+                                  After: double.Parse(m.Groups[2].Value.Replace(',', '.'), System.Globalization.CultureInfo.InvariantCulture))).ToList();
+                Check("a long request with a small context window compacted its own steps, got smaller and still answered",
+                    (compactNotices.Contains("Compacting the earlier steps of this request") || compactNotices.Contains("bisherigen Schritte dieser Anfrage"))
+                    && sizes.Count > 0 && sizes.All(s => s.After < s.Before)
+                    && finalAnswer.Trim().Length > 0 && (await Js("String(document.querySelectorAll('.error').length)")) == "0");
+                Line($"\n**{_pass} passed, {_fail} failed**");
+            }
+            catch (Exception ex) { Line("FATAL: " + ex); }
+            finally
+            {
+                try { if (ide.PendingTransaction != null) await Task.Run(() => ide.Execute("rollback")); } catch { }
+                foreach (var drop in drops)
+                    try { await Task.Run(() => ide.Execute("begin execute immediate '" + drop + "'; exception when others then null; end;")); } catch { }
+                if (reviewRunStart != null)
+                    try
+                    {
+                        var created = await Task.Run(() => ide.Query($"select object_type, object_name from user_objects where object_id > {reviewRunStart} " +
                             "and object_type in ('TABLE','VIEW','PROCEDURE','FUNCTION','PACKAGE','SEQUENCE','SYNONYM','TYPE') order by object_id desc", 100));
                         foreach (var r in created.Rows)
                         {

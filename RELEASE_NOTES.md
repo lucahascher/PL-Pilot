@@ -1,5 +1,80 @@
 # PL/Pilot – Release Notes
 
+## 0.14.0 – 2026-12-19
+
+A review of PL/Pilot against Claude Code, aimed at long tasks that run on their own and at keeping the developer in the
+picture.
+
+### New
+
+- **Every change says why.** The tools that change something (editor edits, compiles, statements, file writes, unit
+  tests, restores) take a short reason from the agent, shown on the approval card as *Why: …* above the diff or
+  statement – also on the cards of changes allowed without asking. It replaces the optional "purpose" that only
+  statements had.
+- **A list of what a request changed.** A request with two or more changes ends with one card listing them: compiled or
+  dropped objects, uncommitted data changes, edited editor windows, executed statements and files (with *Open* for
+  files that are not open in PL/SQL Developer, as before).
+- **Continue.** After a Stop, an error or a request that ended with open tasks, *Continue* under the answer lets the
+  agent go on from where it stopped, with the whole conversation so far – *Retry* would throw the request's steps away.
+- **Explain as you work** (*Settings → Agent*, off by default): the agent adds a short "Why" to its decisions that are
+  not obvious and ends with a few points worth knowing about Oracle from the task, for developers who want to
+  understand the changes, not only get them.
+- **Long tasks compact their own steps.** When a single long request fills the context window, the agent's earlier
+  steps of that request are summarized (the request text and the task list stay); before, only earlier requests were,
+  and a long task could grow past the window – where a server like Ollama silently drops the start of the
+  conversation, system prompt included.
+
+### Changed
+
+- **The model server is asked again when it is busy or the connection drops.** 408, 429 and 5xx answers (following a
+  `Retry-After`) and refused or dropped connections are retried up to four times (after 2, 5, 10 and 20 s) with a
+  notice in the chat, as long as nothing of the answer has arrived. Before, one overloaded moment of the server ended
+  a long request. Errors that do not pass (wrong API key, unknown model, certificate problems) are shown at once.
+- **A tool call the server cannot read is sent again, not the request.** When a model writes a tool call with broken
+  JSON, Ollama answers HTTP 500 ("invalid arguments in call to tool …"; seen with gemma4:12b and a large
+  `edit_object_source`). That is not an outage – the same request produces the same call – so it is not retried: the
+  model is told that its call was not executed and how to write it (escaping, smaller edits), up to twice per request.
+- **An answer that breaks off is no longer taken as complete.** A stream that ends without its end marker, a server
+  that reports an error in the middle of an answer, or one that sends nothing for the *Request Timeout* (before: the
+  agent waited until Stop) – the part that arrived stays in the chat, a tool call being written is not run, and the
+  agent is asked to continue.
+- **Always Allow covers one object.** It used to allow every statement of the chat after a single click (allowing a
+  compile also allowed `ALTER TABLE`, `INSERT` and `COMMIT`). Now it covers the same kind of change of the same object:
+  compiling `EMP_API` again, `INSERT`/`UPDATE`/`MERGE` on `EMP`, `CREATE`/`ALTER`/`COMMENT` of `EMP`, anonymous
+  blocks; the button's tooltip says exactly what.
+- **`COMMIT` and `ROLLBACK` always ask**, also with *Auto Approve SQL* (not `ON COMMIT` of temporary tables, not
+  `ROLLBACK TO SAVEPOINT`): the agent's changes stay uncommitted until you decide, and can be rewound until then.
+- **Size limits shrink with small context windows.** The settings were minimums, so a 32k model got 40,000-character
+  tool results (almost half its window) and a 300,000-character conversation budget (three times its window). The
+  limits now stay within 15 % (tool result), 65 % (conversation) and 25 % (dossier) of the window; a 128k model keeps
+  40,000 characters per result. Long texts in older tool calls (a whole package written to the editor or a file) are
+  shortened like older tool results.
+- **Clearer instructions for the model.** The default base prompt no longer tells the agent to compile with the
+  complete source (it now uses `compile_plsql from_editor=true` and `edit_object_source`, as the tools say); the
+  rule is also in the fixed tool rules, so it applies with an own base prompt. "Prove it with measure_sql and
+  compare_sql" read like a tool named compare_sql: now "one measure_sql call whose parameter compare_sql holds the
+  rewrite". The final report also says why and what the user should check or decide next.
+- Helper agents (`run_subtask`) handle a tool call written as plain text and thinking cut off at the output limit
+  like the agent does, instead of returning that as their report.
+
+### Fixed
+
+- **Open tasks of an earlier request took over the next one.** After a Stop (or a plan you did not execute), a quick
+  question about something else was answered – and then the agent was driven back to the old tasks. Now the agent is
+  told about them, and goes on with them only when the message asks for it ("continue", *Continue*, *Execute plan*).
+- **Retry** kept the task list of the discarded attempt and did not tell the agent what that attempt had already
+  changed (an uncommitted `INSERT` could be run twice). The task list goes back to before the request, and the agent
+  gets the list of changes still in place.
+- A note of PL/Pilot to the model inside a request (a tool call to send again, a switch to Plan mode) counted as the
+  user's request: *Retry* after it sent the note instead of the request.
+
+### Tested
+
+- Harness 23 new checks; in-IDE self test 208/0. New self-test mode `REVIEW-LLM` (the changes with a real model):
+  with gemma4:12b it found the Ollama 500 above, a compaction of a few small steps whose summary was larger than they
+  were (now only steps of at least 8,000 characters are summarized), and that the model ignored the "Worth knowing" part
+  of *Explain as you work* (now also a short note with every request while the setting is on).
+
 ## 0.13.0 – 2026-12-17
 
 ### New

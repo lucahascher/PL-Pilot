@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -34,6 +35,8 @@ namespace PlsqlDevAgent.Agent
         /// server did not turn into a tool call, e.g. because the output limit cut it off); -1 if none. That text is not shown.
         /// </summary>
         public int RawToolCallAt = -1;
+        /// <summary>With <see cref="OpenAiClient.Interrupted"/>: why the answer broke off (for the user).</summary>
+        public string InterruptReason;
     }
 
     public interface IStreamSink
@@ -105,7 +108,25 @@ namespace PlsqlDevAgent.Agent
 
         private static void AllowParallelRequests(string url) => HttpFactory.AllowParallelRequests(url);
 
-        public async Task<AssistantTurn> StreamChatAsync(AgentConfig cfg, JArray messages, JArray tools, IStreamSink sink, CancellationToken ct)
+        /// <summary>
+        /// <see cref="AssistantTurn.FinishReason"/> of an answer whose stream broke off after part of it had arrived (and been
+        /// shown): the connection closed, the server reported an error mid-stream or sent nothing for the request timeout.
+        /// </summary>
+        public const string Interrupted = "interrupted";
+
+        /// <summary>
+        /// Waits before the 2nd, 3rd … attempt of a model request that failed for a passing reason: the server is overloaded
+        /// or restarting (408, 429, 5xx), the connection failed, or the answer broke off before any of it arrived. A
+        /// Retry-After of the server is followed up to <see cref="MaxRetryWaitMs"/>. Public for tests (shorter waits).
+        /// </summary>
+        public static int[] RetryDelaysMs = { 2000, 5000, 10000, 20000 };
+
+        /// <summary>Longest wait before another attempt, also when the server asks for a longer one (Retry-After).</summary>
+        public const int MaxRetryWaitMs = 60000;
+
+        /// <param name="onRetry">Told before each further attempt (a notice for the user: what failed, how long it waits).</param>
+        public async Task<AssistantTurn> StreamChatAsync(AgentConfig cfg, JArray messages, JArray tools, IStreamSink sink, CancellationToken ct,
+                                                         Action<string> onRetry = null)
         {
             var body = new JObject
             {
@@ -128,11 +149,38 @@ namespace PlsqlDevAgent.Agent
                 catch (Exception ex) { throw new LlmException("ExtraBodyJson in the settings is not valid JSON: " + ex.Message); }
             }
 
+            // a passing failure (busy server, dropped connection) is retried – but only while nothing of the answer was shown:
+            // an answer that broke off later comes back as Interrupted and the agent continues it
+            int attempts = RetryDelaysMs.Length + 1;
+            for (int attempt = 1; ; attempt++)
+            {
+                var tracked = new TrackingSink(sink);
+                try
+                {
+                    return await StreamOnceAsync(cfg, body, tracked, ct).ConfigureAwait(false);
+                }
+                catch (LlmException ex) when (ex.Retryable && !tracked.Emitted && attempt < attempts && !ct.IsCancellationRequested)
+                {
+                    int wait = Math.Min(MaxRetryWaitMs, Math.Max(ex.RetryAfterMs ?? 0, RetryDelaysMs[attempt - 1]));
+                    Util.Log.Warn($"Model request failed (attempt {attempt} of {attempts}): {ex.Message}; trying again in {wait} ms");
+                    try { onRetry?.Invoke(L.T("The model request failed ({0}). Trying again in {1} s (attempt {2} of {3}).", ex.RetryReason ?? ex.Message, (wait + 999) / 1000, attempt + 1, attempts)); }
+                    catch (Exception notifyEx) { Util.Log.Warn("Retry notice: " + notifyEx.Message); }
+                    await Task.Delay(wait, ct).ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>One attempt of <see cref="StreamChatAsync"/>.</summary>
+        private async Task<AssistantTurn> StreamOnceAsync(AgentConfig cfg, JObject body, TrackingSink sink, CancellationToken ct)
+        {
             var response = await SendAsync(cfg, body, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode && body["stream_options"] != null && ((int)response.StatusCode == 400 || (int)response.StatusCode == 422))
             {
                 // Some servers reject unknown fields: retry once without the usage request.
                 var err = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                // … but a tool call of the model the server could not parse is no unknown field
+                if (InvalidToolCallError.IsMatch(ExtractError(err) ?? ""))
+                    using (response) throw ErrorFor(response, ExtractError(err));
                 response.Dispose();
                 Util.Log.Warn("Server rejected stream_options, retrying without: " + Truncate(ExtractError(err), 300));
                 UsageUnsupported[cfg.ChatCompletionsUrl] = true;
@@ -143,10 +191,7 @@ namespace PlsqlDevAgent.Agent
             using (response)
             {
                 if (!response.IsSuccessStatusCode)
-                {
-                    var err = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    throw new LlmException(L.T("LLM server returned {0} {1}: {2}", (int)response.StatusCode, response.ReasonPhrase, Truncate(ExtractError(err), 2000)));
-                }
+                    throw ErrorFor(response, ExtractError(await response.Content.ReadAsStringAsync().ConfigureAwait(false)));
 
                 var mediaType = response.Content.Headers.ContentType?.MediaType ?? "";
                 if (mediaType.Contains("json"))
@@ -156,8 +201,71 @@ namespace PlsqlDevAgent.Agent
                     return ParseCompletion(json, sink);
                 }
 
-                return await ReadStreamAsync(response, sink, ct).ConfigureAwait(false);
+                return await ReadStreamAsync(response, sink, Math.Max(30, cfg.RequestTimeoutSeconds), ct).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// An error of the server about a tool call the model wrote that it could not parse – Ollama: "invalid arguments in call
+        /// to tool \"edit_object_source\": invalid character … repair failed to produce valid JSON arguments" (HTTP 500), others
+        /// "error parsing tool call" / "failed to parse tool call".
+        /// </summary>
+        private static readonly Regex InvalidToolCallError = new Regex(
+            @"invalid arguments in call to tool\s*""?(?<tool>[\w.-]+)?|error parsing tool call|failed to parse (?:the )?tool call|valid JSON arguments",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>
+        /// The error for an unsuccessful response. A tool call of the model the server could not parse (Ollama answers 500
+        /// "invalid arguments in call to tool …") is not an outage: the same request would produce the same call, so it is not
+        /// retried – the agent tells the model instead.
+        /// </summary>
+        private static LlmException ErrorFor(HttpResponseMessage response, string error)
+        {
+            int status = (int)response.StatusCode;
+            var badCall = InvalidToolCallError.Match(error ?? "");
+            return new LlmException(L.T("LLM server returned {0} {1}: {2}", status, response.ReasonPhrase, Truncate(error, 2000)))
+            {
+                Retryable = IsRetryableStatus(status) && !badCall.Success,
+                RetryReason = $"{status} {response.ReasonPhrase}".Trim(),
+                RetryAfterMs = RetryAfterMs(response),
+                InvalidToolCall = badCall.Success,
+                ToolName = badCall.Success && badCall.Groups["tool"].Success ? badCall.Groups["tool"].Value : null,
+                ServerError = Truncate(error, 500),
+            };
+        }
+
+        /// <summary>Statuses of a server that is overloaded, restarting or behind a gateway that timed out: worth another attempt.</summary>
+        internal static bool IsRetryableStatus(int status) =>
+            status == 408 || status == 425 || status == 429 || status == 500 || status == 502 || status == 503 || status == 504
+            || (status >= 520 && status <= 524) || status == 529;
+
+        /// <summary>The server's Retry-After (seconds or a date) in milliseconds, or null.</summary>
+        private static int? RetryAfterMs(HttpResponseMessage response)
+        {
+            var ra = response.Headers.RetryAfter;
+            if (ra == null) return null;
+            var delta = ra.Delta ?? (ra.Date.HasValue ? ra.Date.Value - DateTimeOffset.UtcNow : (TimeSpan?)null);
+            if (delta == null || delta.Value <= TimeSpan.Zero) return null;
+            return (int)Math.Min(int.MaxValue, delta.Value.TotalMilliseconds);
+        }
+
+        /// <summary>
+        /// An error message the server sent in the middle of a stream that sounds passing (overloaded, rate limit, timeout):
+        /// worth another attempt as long as nothing of the answer was shown.
+        /// </summary>
+        private static readonly Regex PassingError = new Regex(@"overload|busy|capacity|rate.?limit|too many requests|try again|timed? ?out|unavailable|internal (?:server )?error",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>Passes everything on to the real sink and remembers whether anything of the answer was shown.</summary>
+        private sealed class TrackingSink : IStreamSink
+        {
+            private readonly IStreamSink _inner;
+            public volatile bool Emitted;
+            public TrackingSink(IStreamSink inner) { _inner = inner; }
+            public void OnContent(string delta) { Emitted = true; _inner?.OnContent(delta); }
+            public void OnReasoning(string delta) { Emitted = true; _inner?.OnReasoning(delta); }
+            public void OnToolCallStarted(int index, string name) { Emitted = true; _inner?.OnToolCallStarted(index, name); }
+            public void OnToolCallArguments(int index, string name, string arguments) { Emitted = true; _inner?.OnToolCallArguments(index, name, arguments); }
         }
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> UsageUnsupported =
@@ -185,11 +293,26 @@ namespace PlsqlDevAgent.Agent
             }
             catch (HttpRequestException ex)
             {
-                throw ConnectionError(cfg.ChatCompletionsUrl, ex);
+                var error = ConnectionError(cfg.ChatCompletionsUrl, ex);
+                // a refused or dropped connection passes (server restarting); certificate, TLS and name problems do not
+                error.Retryable = IsPassingConnectionError(cfg.ChatCompletionsUrl, ex);
+                error.RetryReason = ex.GetBaseException().Message;
+                throw error;
             }
         }
 
-        private static async Task<AssistantTurn> ReadStreamAsync(HttpResponseMessage response, IStreamSink sink, CancellationToken ct)
+        private static bool IsPassingConnectionError(string url, HttpRequestException ex)
+        {
+            var host = Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Host : "";
+            if (Certificates.LastProblem(host) != null) return false;
+            if (ex.InnerException is WebException we)
+                return we.Status != WebExceptionStatus.SecureChannelFailure && we.Status != WebExceptionStatus.TrustFailure
+                    && we.Status != WebExceptionStatus.NameResolutionFailure && we.Status != WebExceptionStatus.ProxyNameResolutionFailure;
+            return true;
+        }
+
+        /// <param name="idleSeconds">Longest silence of the server while it streams; then the answer counts as broken off.</param>
+        private static async Task<AssistantTurn> ReadStreamAsync(HttpResponseMessage response, TrackingSink sink, int idleSeconds, CancellationToken ct)
         {
             var turn = new AssistantTurn();
             var calls = new SortedDictionary<int, ToolCall>();
@@ -197,28 +320,64 @@ namespace PlsqlDevAgent.Agent
             var reasoning = new StringBuilder();
             bool inThinkTag = false;
             var repetition = new RepetitionDetector();
+            bool done = false, passing = true;
+            var stalled = new StrongBox<bool>(); // set by the idle timer (another thread)
+            string brokeOff = null; // why the stream ended early (null: it ended normally or with only the connection closing)
 
             using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
             using (ct.Register(() => { try { stream.Dispose(); } catch { } }))
+            // HttpClient's timeout ends with the response headers: a server that stops sending in the middle of an answer would
+            // otherwise be waited for until the user presses Stop. One timer for the whole answer, moved on with every line:
+            // when it runs out, the stream is closed and the pending read ends
+            using (var idle = new CancellationTokenSource())
+            using (idle.Token.Register(() => { Volatile.Write(ref stalled.Value, true); try { stream.Dispose(); } catch { } }))
             using (var reader = new StreamReader(stream, Encoding.UTF8))
             {
                 string line;
                 while (true)
                 {
-                    try { line = await reader.ReadLineAsync().ConfigureAwait(false); }
+                    try
+                    {
+                        idle.CancelAfter(TimeSpan.FromSeconds(idleSeconds));
+                        line = await reader.ReadLineAsync().ConfigureAwait(false);
+                    }
                     catch (Exception) when (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
-                    if (line == null) break;
+                    catch (Exception ex) when (Volatile.Read(ref stalled.Value) || ex is IOException || ex is HttpRequestException || ex is WebException || ex is ObjectDisposedException)
+                    {
+                        brokeOff = Volatile.Read(ref stalled.Value) ? L.T("the server sent nothing for {0} s", idleSeconds) : ex.GetBaseException().Message;
+                        break;
+                    }
+                    if (line == null)
+                    {
+                        if (Volatile.Read(ref stalled.Value)) brokeOff = L.T("the server sent nothing for {0} s", idleSeconds);
+                        break;
+                    }
                     ct.ThrowIfCancellationRequested();
                     if (!line.StartsWith("data:")) continue;
                     var data = line.Substring(5).Trim();
                     if (data.Length == 0) continue;
-                    if (data == "[DONE]") break;
+                    if (data == "[DONE]") { done = true; break; }
 
                     JObject chunk;
                     try { chunk = JObject.Parse(data); }
                     catch { continue; }
 
-                    if (chunk["error"] != null) throw new LlmException("LLM server error: " + ExtractError(chunk.ToString()));
+                    if (chunk["error"] != null)
+                    {
+                        var error = ExtractError(chunk.ToString());
+                        // a tool call the server could not parse: the agent tells the model (also after part of the answer was shown)
+                        if (InvalidToolCallError.Match(error ?? "") is Match badCall && badCall.Success)
+                            throw new LlmException("LLM server error: " + error)
+                            {
+                                InvalidToolCall = true, ServerError = Truncate(error, 500),
+                                ToolName = badCall.Groups["tool"].Success ? badCall.Groups["tool"].Value : null,
+                            };
+                        // nothing shown yet: an error that sounds passing is worth another attempt; otherwise it ends the request
+                        if (!sink.Emitted) throw new LlmException("LLM server error: " + error) { Retryable = PassingError.IsMatch(error), RetryReason = Truncate(error, 200) };
+                        brokeOff = L.T("the server reported an error: {0}", Truncate(error, 300));
+                        passing = PassingError.IsMatch(error);
+                        break;
+                    }
                     if (chunk["usage"] is JObject usage) turn.Usage = usage;
 
                     var choice = (chunk["choices"] as JArray)?.FirstOrDefault() as JObject;
@@ -297,6 +456,18 @@ namespace PlsqlDevAgent.Agent
             turn.Content = StripControlTokens(content.ToString());
             turn.Reasoning = reasoning.ToString();
             turn.ToolCalls = calls.Values.Where(c => !string.IsNullOrEmpty(c.Name)).ToList();
+
+            // every server ends a complete answer with a finish_reason and/or [DONE]: without either the connection broke off
+            if (!done && string.IsNullOrEmpty(turn.FinishReason))
+            {
+                var reason = brokeOff ?? L.T("the connection closed before the answer was complete");
+                // nothing shown yet: the request can simply be sent again (not after waiting the whole timeout once already)
+                if (!sink.Emitted)
+                    throw new LlmException(L.T("The model's answer broke off before any of it arrived ({0}).", reason)) { Retryable = !Volatile.Read(ref stalled.Value) && passing, RetryReason = reason };
+                Util.Log.Warn($"The model's answer broke off after {turn.Content.Length} chars, {turn.Reasoning.Length} reasoning chars, {turn.ToolCalls.Count} tool call(s): {reason}");
+                turn.FinishReason = Interrupted;
+                turn.InterruptReason = reason;
+            }
             return turn;
         }
 
@@ -534,5 +705,23 @@ namespace PlsqlDevAgent.Agent
     public sealed class LlmException : Exception
     {
         public LlmException(string message) : base(message) { }
+
+        /// <summary>A passing failure (busy server, dropped connection): the request is sent again (<see cref="OpenAiClient.RetryDelaysMs"/>).</summary>
+        public bool Retryable { get; set; }
+
+        /// <summary>Short reason for the retry notice (e.g. "503 Service Unavailable").</summary>
+        public string RetryReason { get; set; }
+
+        /// <summary>The wait the server asked for (Retry-After), in milliseconds.</summary>
+        public int? RetryAfterMs { get; set; }
+
+        /// <summary>The server rejected a tool call of the model it could not parse (not retried: the model is told instead).</summary>
+        public bool InvalidToolCall { get; set; }
+
+        /// <summary>With <see cref="InvalidToolCall"/>: the tool, if the server named it.</summary>
+        public string ToolName { get; set; }
+
+        /// <summary>The server's error text (shortened).</summary>
+        public string ServerError { get; set; }
     }
 }

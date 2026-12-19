@@ -17,9 +17,10 @@ data or credentials.
 ## Security model in short
 
 - Every change (editor, files, compile, DML/DDL) needs the user's approval. Destructive and hard-to-review
-  statements (DROP/TRUNCATE/DELETE also inside PL/SQL, dynamic SQL, privileges, jobs, UPDATE without
-  WHERE, PL/SQL in queries, logon triggers) and writes to git/IDE/agent configuration always ask, even
-  with the auto-approve settings.
+  statements (DROP/TRUNCATE/DELETE also inside PL/SQL, COMMIT and ROLLBACK, dynamic SQL, privileges, jobs,
+  UPDATE without WHERE, PL/SQL in queries, logon triggers) and writes to git/IDE/agent configuration always
+  ask, even with the auto-approve settings. *Always Allow* covers only the same kind of change of the same
+  object (e.g. UPDATE of EMP, compiling EMP_API) for the rest of the chat.
 - Connections matching configurable patterns (connection text or the database's own names) are read-only
   for the agent; Plan mode and the read-only setting remove all changing tools.
 - Approvals belong to the connection they were shown for: a connection change withdraws open database approvals, and

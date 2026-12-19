@@ -434,7 +434,14 @@ namespace PlsqlDevAgent.Agent.Tools
             return copy;
         }
 
-        public Task<ApprovalResult> ApproveAsync(ApprovalRequest request) => RequestApproval(request);
+        /// <summary>Why the change of the current call is needed (the model's <see cref="Tools.ChangeReason"/>), or null.</summary>
+        public string ChangeReason;
+
+        public Task<ApprovalResult> ApproveAsync(ApprovalRequest request)
+        {
+            if (request.Reason == null) request.Reason = ChangeReason;
+            return RequestApproval(request);
+        }
 
         /// <summary>
         /// Asks the user, or, when a setting approves this kind of change without asking (<paramref name="bySetting"/>),
@@ -442,6 +449,7 @@ namespace PlsqlDevAgent.Agent.Tools
         /// </summary>
         public Task<ApprovalResult> ApproveAsync(ApprovalRequest request, bool bySetting)
         {
+            if (request.Reason == null) request.Reason = ChangeReason;
             if (!bySetting) return RequestApproval(request);
             ShowApprovedAutomatically?.Invoke(request, true);
             return Task.FromResult(ApprovalResult.Yes());
@@ -450,9 +458,15 @@ namespace PlsqlDevAgent.Agent.Tools
 
     public sealed class ApprovalRequest
     {
-        /// <summary>"editor", "sql" or "file" — used for "always allow" and auto-approve settings.</summary>
+        /// <summary>
+        /// What "Always Allow" covers for the rest of the chat: "editor", "file", "test", "mcp:server:tool", and for SQL a
+        /// scope of the statement – "sql:compile:SCOTT.EMP_API", "sql:dml:EMP", "sql:ddl:EMP", "sql:plsql" (see
+        /// <see cref="SqlUtil.ApprovalScope"/>); "…-destructive" always asks. The auto-approve settings go by the kind.
+        /// </summary>
         public string Category;
         public string Title;
+        /// <summary>Why the change is needed, in the model's words (shown above the change), or null.</summary>
+        public string Reason;
         /// <summary>Main content shown to the user (SQL statement, file content…).</summary>
         public string Detail;
         public string DetailLanguage = "sql";
@@ -487,6 +501,39 @@ namespace PlsqlDevAgent.Agent.Tools
     public sealed class ToolArgumentException : Exception
     {
         public ToolArgumentException(string message) : base(message) { }
+    }
+
+    /// <summary>
+    /// Why a change is needed, in the model's words: every built-in tool that changes something takes <c>reason</c>, and
+    /// the approval card shows it above the diff or statement – the user sees why, not only what (MCP tools keep their own
+    /// schema: a server's tool may have a parameter of that name).
+    /// </summary>
+    public static class ChangeReason
+    {
+        public const string ParameterName = "reason";
+
+        /// <summary>Longest reason shown (a model that writes its whole plan there is cut).</summary>
+        public const int MaxLength = 400;
+
+        public static bool Applies(AgentTool tool) => tool != null && tool.Mutating && !(tool is Mcp.McpTool);
+
+        public static JObject Schema() => new JObject
+        {
+            ["type"] = "string",
+            ["description"] = "Why this change is needed – one short sentence in the user's language, shown to the user on the approval card " +
+                              "(e.g. \"The loop reads every column of EMP but only prints ENAME.\").",
+        };
+
+        /// <summary>The reason given with the call (execute_sql's older parameter "purpose" counts as well), or null.</summary>
+        public static string From(JObject args)
+        {
+            var t = args?[ParameterName];
+            var text = t == null || t.Type == JTokenType.Null ? null : t.Type == JTokenType.String ? (string)t : t.ToString();
+            if (string.IsNullOrWhiteSpace(text)) text = args?["purpose"]?.Type == JTokenType.String ? (string)args["purpose"] : null;
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            text = text.Trim();
+            return text.Length > MaxLength ? text.Substring(0, MaxLength).TrimEnd() + " …" : text;
+        }
     }
 
     public static class ToolRegistry

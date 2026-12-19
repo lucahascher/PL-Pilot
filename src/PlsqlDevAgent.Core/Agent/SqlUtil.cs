@@ -227,7 +227,100 @@ namespace PlsqlDevAgent.Agent
                 "This statement creates or changes jobs that run later."),
             (new Regex(@"\b(DROP|TRUNCATE|PURGE|FLASHBACK|DELETE)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled),
                 "This statement drops, truncates or deletes data/objects."),
+            // the agent's changes stay uncommitted so the user decides (Commit button) and they can be rewound; "ON COMMIT" of
+            // temporary tables and materialized views is a clause, not a commit
+            (new Regex(@"(?<!\bON\s+)\bCOMMIT\b", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+                "This statement commits the open transaction: its changes can no longer be rolled back or rewound."),
+            (new Regex(@"\bROLLBACK\b(?!\s+(?:WORK\s+)?TO\b)", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+                "This statement rolls back every uncommitted change of the session."),
         };
+
+        // ---- what "Always Allow" covers: the kind of statement and the object it changes ----
+
+        private static readonly Regex DmlTarget = new Regex(
+            @"^(?:INSERT\s+(?:/\*.*?\*/\s*)?INTO|UPDATE(?:\s+/\*.*?\*/)?|MERGE\s+(?:/\*.*?\*/\s*)?INTO)\s+(?<obj>(?:(?:""[^""]+""|[A-Za-z][\w$#]*)\s*\.\s*)?(?:""[^""]+""|[A-Za-z][\w$#]*))",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.Singleline);
+
+        private static readonly Regex DdlTarget = new Regex(
+            @"^(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:GLOBAL|PRIVATE)\s+TEMPORARY\s+|UNIQUE\s+|BITMAP\s+|(?:NO\s+)?FORCE\s+|(?:NON)?EDITIONABLE\s+|MATERIALIZED\s+)*|ALTER\s+|COMMENT\s+ON\s+|RENAME\s+)" +
+            @"(?:TABLE|VIEW|INDEX|SEQUENCE|SYNONYM|COLUMN|TYPE|PACKAGE|PROCEDURE|FUNCTION|TRIGGER|MATERIALIZED\s+VIEW|LOG\s+ON)?\s*" +
+            @"(?<obj>(?:(?:""[^""]+""|[A-Za-z][\w$#]*)\s*\.\s*)?(?:""[^""]+""|[A-Za-z][\w$#]*))",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>
+        /// What an "Always Allow" for this statement covers in the chat: the same kind of change of the same object –
+        /// "sql:dml:EMP" (INSERT / UPDATE / MERGE on EMP), "sql:ddl:EMP" (CREATE / ALTER / COMMENT of EMP), "sql:plsql"
+        /// (anonymous blocks), "sql:lock" … Allowing one UPDATE of EMP no longer allows every other statement of the chat.
+        /// </summary>
+        public static string ApprovalScope(string sql)
+        {
+            var s = StripLeadingComments(sql);
+            var kw = FirstKeyword(s);
+            switch (kw)
+            {
+                case "INSERT":
+                case "UPDATE":
+                case "MERGE":
+                {
+                    var m = DmlTarget.Match(s);
+                    return m.Success ? "sql:dml:" + ObjectKey(m.Groups["obj"].Value) : "sql:dml";
+                }
+                case "BEGIN":
+                case "DECLARE":
+                case "CALL":
+                    return "sql:plsql";
+                case "CREATE":
+                case "ALTER":
+                case "COMMENT":
+                case "RENAME":
+                {
+                    if (IsPlsqlUnit(s, out _, out var owner, out var name)) return "sql:compile:" + (owner != null ? owner + "." : "") + name;
+                    if (kw == "ALTER" && Regex.IsMatch(s, @"^ALTER\s+SESSION\b", RegexOptions.IgnoreCase)) return "sql:session";
+                    var m = DdlTarget.Match(s);
+                    return m.Success ? "sql:ddl:" + ObjectKey(m.Groups["obj"].Value) : "sql:ddl";
+                }
+                default:
+                    return kw.Length > 0 ? "sql:" + kw.ToLowerInvariant() : "sql";
+            }
+        }
+
+        /// <summary>"sql:compile:SCOTT.A+SCOTT.B" for compiling these units (any order).</summary>
+        public static string CompileScope(IEnumerable<string> units) =>
+            "sql:compile:" + string.Join("+", units.Select(u => (u ?? "").ToUpperInvariant()).Distinct().OrderBy(u => u, StringComparer.Ordinal));
+
+        /// <summary>OWNER.NAME or NAME, as written, normalized like an identifier.</summary>
+        private static string ObjectKey(string written)
+        {
+            SplitName(Regex.Replace(written, @"\s+", ""), out var owner, out var name);
+            return owner != null ? owner + "." + name : name;
+        }
+
+        /// <summary>What "Always Allow" covers, for the button's tooltip; null for the kinds that need no explanation.</summary>
+        public static string ScopeDescription(string category)
+        {
+            if (string.IsNullOrEmpty(category)) return null;
+            var parts = category.Split(new[] { ':' }, 3);
+            string obj = parts.Length > 2 ? parts[2] : null;
+            switch (parts[0])
+            {
+                case "editor": return Util.L.T("edits of the editor windows");
+                case "file": return Util.L.T("writes of project files");
+                case "test": return Util.L.T("running unit tests");
+                case "mcp": return parts.Length > 2 ? Util.L.T("calls of {0} on {1}", parts[2], parts[1]) : null;
+            }
+            if (parts[0] != "sql" || parts.Length < 2) return Util.L.T("statements of this kind");
+            switch (parts[1])
+            {
+                case "compile": return obj != null ? Util.L.T("compiling {0}", obj.Replace("+", ", ")) : Util.L.T("compiling PL/SQL");
+                case "dml": return obj != null ? Util.L.T("INSERT, UPDATE and MERGE on {0}", obj) : Util.L.T("INSERT, UPDATE and MERGE statements");
+                case "ddl": return obj != null ? Util.L.T("CREATE, ALTER and COMMENT of {0}", obj) : Util.L.T("CREATE, ALTER and COMMENT statements");
+                case "plsql": return Util.L.T("anonymous PL/SQL blocks");
+                case "restore": return obj != null ? Util.L.T("restoring {0} from a backup", obj) : Util.L.T("restoring backups");
+                case "recompile": return Util.L.T("recompiling invalid objects");
+                case "measure": return Util.L.T("measuring data changes (rolled back afterwards)");
+                default: return Util.L.T("{0} statements", parts[1].ToUpperInvariant());
+            }
+        }
 
         private static readonly Regex TriggerOnEvents = new Regex(
             @"\bON\s+(DATABASE|SCHEMA|PLUGGABLE\s+DATABASE)\b|\b(LOGON|LOGOFF|STARTUP|SHUTDOWN|SERVERERROR|SUSPEND|DB_ROLE_CHANGE)\b",

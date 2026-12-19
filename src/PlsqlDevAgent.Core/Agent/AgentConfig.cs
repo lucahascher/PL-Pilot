@@ -50,6 +50,11 @@ namespace PlsqlDevAgent.Agent
         public int SubtaskMaxSteps { get; set; } = 15;
         /// <summary>Model for helper agents, e.g. a smaller, faster one; empty = the main model.</summary>
         public string SubtaskModel { get; set; } = "";
+        /// <summary>
+        /// Explain as it works: the agent adds short "Why" notes to its non-obvious decisions and ends with what is worth
+        /// knowing about Oracle from the task – for developers who want to understand the changes, not only get them.
+        /// </summary>
+        public bool ExplainChanges { get; set; } = false;
         public int MaxQueryRows { get; set; } = 200;
         /// <summary>Compile with PLSQL_WARNINGS enabled and report the warnings to the model (the unit keeps that setting).</summary>
         public bool CompilerWarnings { get; set; } = true;
@@ -225,32 +230,44 @@ namespace PlsqlDevAgent.Agent
         /// <summary>Share of the context window, in characters.</summary>
         private int WindowChars(double share) => (int)Math.Min(int.MaxValue, Math.Max(0, ContextWindowTokens) * CharsPerToken * share);
 
+        // Shares of the context window the limits may use at most (with ScaleWithContextWindow and a known window). The
+        // settings are minimums only as far as they fit: on a 32k model a 40,000-character tool result would be almost half of
+        // the window, and a 300,000-character conversation budget three times the window (the server would silently drop the
+        // beginning – system prompt included – long before the plug-in shortened anything).
+        internal const double ToolOutputMaxShare = 0.15, ConversationShare = 0.65, DossierMaxShare = 0.25;
+
         /// <summary>
         /// Most characters of one tool result: <see cref="MaxToolOutputChars"/>, with <see cref="ScaleWithContextWindow"/>
-        /// at least 5 % of the context window (at most 200,000). A 128k window keeps 40,000, a 1M window gets about 147,000.
+        /// at least 5 % of the context window (at most 200,000) and at most 15 % of it. A 128k window keeps 40,000, a 1M window
+        /// gets about 147,000, a 32k window about 13,800.
         /// </summary>
         [JsonIgnore]
         public int ToolOutputLimit => Math.Max(2000, ScaleWithContextWindow
-            ? Math.Max(MaxToolOutputChars, Math.Min(200000, WindowChars(0.05)))
+            ? FitWindow(Math.Max(MaxToolOutputChars, Math.Min(200000, WindowChars(0.05))), ToolOutputMaxShare)
             : MaxToolOutputChars);
 
         /// <summary>
-        /// Size of the conversation above which older tool outputs are shortened: <see cref="ContextBudgetChars"/>, with
-        /// <see cref="ScaleWithContextWindow"/> at least 65 % of the context window (below the compaction at 80 %).
+        /// Size of the conversation above which older tool outputs (and long arguments of older tool calls) are shortened:
+        /// with <see cref="ScaleWithContextWindow"/> 65 % of the context window (below the compaction at 80 %), else
+        /// <see cref="ContextBudgetChars"/>.
         /// </summary>
         [JsonIgnore]
         public int ContextBudgetLimit => Math.Max(20000, ScaleWithContextWindow
-            ? Math.Max(ContextBudgetChars, WindowChars(0.65))
+            ? FitWindow(Math.Max(ContextBudgetChars, WindowChars(ConversationShare)), ConversationShare)
             : ContextBudgetChars);
 
         /// <summary>
         /// Most characters of one object dossier (explore_objects, @mentions): <see cref="ExploreMaxChars"/>, or
-        /// automatically 20 % of the context window (at most 400,000), never less than <see cref="ToolOutputLimit"/>.
+        /// automatically 20 % of the context window (at most 400,000), never less than <see cref="ToolOutputLimit"/>; with
+        /// <see cref="ScaleWithContextWindow"/> never more than 25 % of the window.
         /// </summary>
         [JsonIgnore]
         public int ExploreOutputLimit => ExploreMaxChars > 0
-            ? Math.Max(2000, ExploreMaxChars)
+            ? Math.Max(2000, ScaleWithContextWindow ? FitWindow(ExploreMaxChars, DossierMaxShare) : ExploreMaxChars)
             : Math.Max(ToolOutputLimit, ScaleWithContextWindow ? Math.Min(400000, WindowChars(0.20)) : 0);
+
+        /// <summary><paramref name="chars"/>, but at most this share of the context window (unchanged while the window is unknown).</summary>
+        private int FitWindow(int chars, double maxShare) => ContextWindowTokens > 0 ? Math.Min(chars, WindowChars(maxShare)) : chars;
 
         // ---- layers: built-in defaults < team settings < the user's own changes ----
 

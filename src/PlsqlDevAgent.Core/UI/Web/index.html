@@ -168,6 +168,9 @@ details.compacted .content { color: var(--fg); margin: 6px 0 0 20px; font-size: 
 .approval .ahead { padding: 8px 12px; font-weight: 600; color: var(--fg-strong); display: flex; gap: 6px; align-items: flex-start; }
 .approval .ahead .ic { margin-top: 1px; color: var(--focus); }
 .approval .warn { padding: 6px 12px; color: var(--warning); display: flex; gap: 6px; align-items: center; }
+/* why the change is needed, in the agent's words */
+.approval .why { padding: 0 12px 8px 32px; color: var(--fg); margin-top: -4px; overflow-wrap: anywhere; }
+.approval .why b { color: var(--desc); font-weight: 600; margin-right: 4px; }
 .approval pre { max-height: 340px; overflow: auto; background: var(--code); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .approval .aactions { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px; align-items: center; }
 .approval .aactions input { flex: 1 1 140px; min-width: 120px; }
@@ -254,6 +257,8 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 .filesum .frow { display: flex; align-items: center; gap: 8px; padding: 2px 0; min-width: 0; }
 .filesum .fpath { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, Consolas, monospace); }
 .filesum .ftag { flex: none; color: var(--success); font-size: 11px; }
+.filesum .fwhat { flex: none; color: var(--desc); font-size: 11px; }
+.filesum .fwhat.warn { color: var(--warning); }
 .filesum button { flex: none; }
 .meter { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--desc); white-space: nowrap; padding: 0 4px; }
 .meter .bar { width: 44px; height: 4px; border-radius: 2px; background: var(--widget-border); overflow: hidden; }
@@ -547,7 +552,7 @@ details.s-adv .adv-count { color: var(--desc); }
         <div class="setting"><div class="s-title">Context Window</div><div class="s-desc">Context size of the model in tokens (token meter and automatic compaction).</div><input id="ContextWindowTokens" type="number" min="4096"><div id="ctxDetect" class="s-desc"></div></div>
         <div class="setting check"><div class="s-title">Detect Context Window</div><label><input type="checkbox" id="DetectContextWindow"><span class="s-desc">Ask the server for the context size of the model (on Test, when the model changes and after its first answer) and set Context Window to it.</span></label></div>
         <div class="setting"><div class="s-title">Compact At</div><div class="s-desc">Summarize older messages when the conversation uses this percentage of the context window (0 = never).</div><input id="CompactAtPercent" type="number" min="0" max="95"></div>
-        <div class="setting check"><div class="s-title">Limits Follow Context Window</div><label><input type="checkbox" id="ScaleWithContextWindow"><span class="s-desc">Larger context windows allow larger tool results, a longer conversation before old results are shortened, and larger object dossiers. The values below are then the minimum.</span></label></div>
+        <div class="setting check"><div class="s-title">Limits Follow Context Window</div><label><input type="checkbox" id="ScaleWithContextWindow"><span class="s-desc">The limits follow the model's context window: larger results and dossiers and a longer conversation for large windows, smaller ones for small windows. The values below are then the minimum, as far as they fit into the window.</span></label></div>
         <div class="setting"><div class="s-title">Max Tool Result (characters)</div><div class="s-desc">Longer results of one tool call are cut.</div><input id="MaxToolOutputChars" type="number" min="2000"></div>
         <div class="setting"><div class="s-title">Conversation Budget (characters)</div><div class="s-desc">Above this size older tool results are shortened.</div><input id="ContextBudgetChars" type="number" min="20000"></div>
         <div class="setting"><div class="s-title">Object Dossier (characters)</div><div class="s-desc">Maximum size of one object dossier (explore_objects, @mentions). 0 = automatic from the context window.</div><input id="ExploreMaxChars" type="number" min="0"><div id="limitsInfo" class="s-desc"></div></div>
@@ -563,7 +568,7 @@ details.s-adv .adv-count { color: var(--desc); }
       <h5>Allow Without Asking</h5>
       <div class="s-group-desc s-desc">Normally every change waits for your approval. What you allow here runs at once – the chat still shows each change with its diff.</div>
       <div class="setting check"><div class="s-title">Auto Approve Editor Edits</div><label><input type="checkbox" id="AutoApproveEditorEdits"><span class="s-desc">Apply editor edits without asking.</span></label></div>
-      <div class="setting check"><div class="s-title">Auto Approve SQL</div><label><input type="checkbox" id="AutoApproveSql"><span class="s-desc">Execute SQL and compile without asking. DROP, DELETE and TRUNCATE always ask.</span></label></div>
+      <div class="setting check"><div class="s-title">Auto Approve SQL</div><label><input type="checkbox" id="AutoApproveSql"><span class="s-desc">Execute SQL and compile without asking. DROP, DELETE, TRUNCATE and COMMIT always ask.</span></label></div>
       <div class="setting check"><div class="s-title">Auto Approve File Writes</div><label><input type="checkbox" id="AutoApproveFileWrites"><span class="s-desc">Write files without asking.</span></label></div>
       <h5>Protection</h5>
       <div class="setting"><div class="s-title">Protected Connections</div><div class="s-desc">The agent is read-only on connections matching these patterns (user@database or database, wildcards * and ?, separated by ;). Can be unlocked per session in the chat header.</div><input id="ProtectedConnections" placeholder="*PROD*;*PRD*"></div>
@@ -618,6 +623,8 @@ details.s-adv .adv-count { color: var(--desc); }
         <div class="row"><input id="WorkspaceDir"><button id="btnBrowse">Browse…</button></div></div>
       <div class="setting"><div class="s-title">Custom Commands</div><div class="s-desc">One per line: /name = prompt. $ARGUMENTS is replaced by the text after the command.</div><textarea id="CustomCommands" rows="3" placeholder="/audit = Check $ARGUMENTS for missing audit columns"></textarea></div>
       <div class="setting check"><div class="s-title">Auto Continue</div><label><input type="checkbox" id="AutoContinue"><span class="s-desc">Let the agent continue on its own when it stops with open tasks, reaches the step limit or its answer is cut off.</span></label></div>
+      <div class="setting check"><div class="s-title">Explain as You Work</div><label><input type="checkbox" id="ExplainChanges"><span class="s-desc">The agent adds a short "Why" to its decisions that are not obvious and ends with what is worth knowing about Oracle from the task.</span></label>
+        <div class="s-more">For developers who want to understand the changes, not only get them – e.g. when working with code or a database feature that is new to you. The agent keeps working on its own; the answers get a little longer.</div></div>
       <div class="setting check"><div class="s-title">Suggest Objects After @</div><label><input type="checkbox" id="MentionSuggestions"><span class="s-desc">Typing @ in the input box looks up matching database objects (two small queries each time you pause typing).</span></label>
         <div class="s-more">Off: no database queries while you type; @NAME still attaches the object when you send the message.</div></div>
       <details class="s-adv"><summary><span>Advanced</span><span class="adv-count"></span></summary>
@@ -833,8 +840,8 @@ const DE = {
   'Compact At': 'Zusammenfassen ab', 'Summarize older messages when the conversation uses this percentage of the context window (0 = never).':
     'Ältere Nachrichten zusammenfassen, wenn die Unterhaltung diesen Anteil des Kontextfensters belegt (0 = nie).',
   'Limits Follow Context Window': 'Grenzen folgen dem Kontextfenster',
-  'Larger context windows allow larger tool results, a longer conversation before old results are shortened, and larger object dossiers. The values below are then the minimum.':
-    'Größere Kontextfenster erlauben größere Tool-Ergebnisse, eine längere Unterhaltung, bevor alte Ergebnisse gekürzt werden, und größere Objekt-Dossiers. Die Werte darunter sind dann das Minimum.',
+  'The limits follow the model\'s context window: larger results and dossiers and a longer conversation for large windows, smaller ones for small windows. The values below are then the minimum, as far as they fit into the window.':
+    'Die Grenzen folgen dem Kontextfenster des Modells: größere Ergebnisse und Dossiers und eine längere Unterhaltung bei großen Fenstern, kleinere bei kleinen Fenstern. Die Werte darunter sind dann das Minimum, soweit sie in das Fenster passen.',
   'Max Tool Result (characters)': 'Max. Tool-Ergebnis (Zeichen)', 'Longer results of one tool call are cut.': 'Längere Ergebnisse eines Tool-Aufrufs werden abgeschnitten.',
   'Conversation Budget (characters)': 'Budget der Unterhaltung (Zeichen)', 'Above this size older tool results are shortened.': 'Oberhalb dieser Größe werden ältere Tool-Ergebnisse gekürzt.',
   'Object Dossier (characters)': 'Objekt-Dossier (Zeichen)',
@@ -862,6 +869,14 @@ const DE = {
   'Max Steps': 'Max. Schritte', 'Maximum number of model turns per round.': 'Maximale Anzahl Modell-Durchläufe pro Runde.',
   'Auto Continue': 'Automatisch fortsetzen', 'Let the agent continue on its own when it stops with open tasks, reaches the step limit or its answer is cut off.':
     'Den Agent selbstständig weiterarbeiten lassen, wenn er mit offenen Aufgaben anhält, das Schrittlimit erreicht oder seine Antwort abgeschnitten wird.',
+  'Explain as You Work': 'Beim Arbeiten erklären',
+  'The agent adds a short "Why" to its decisions that are not obvious and ends with what is worth knowing about Oracle from the task.':
+    'Der Agent ergänzt Entscheidungen, die nicht offensichtlich sind, um ein kurzes „Warum“ und endet mit dem, was an der Aufgabe über Oracle wissenswert ist.',
+  'For developers who want to understand the changes, not only get them – e.g. when working with code or a database feature that is new to you. The agent keeps working on its own; the answers get a little longer.':
+    'Für Entwickler, die die Änderungen verstehen und nicht nur bekommen möchten – z. B. bei Code oder einer Datenbankfunktion, die neu für Sie ist. Der Agent arbeitet weiter selbstständig; die Antworten werden etwas länger.',
+  'Why:': 'Warum:', 'Allow without asking for the rest of this chat: {0}': 'Für den Rest dieses Chats ohne Rückfrage zulassen: {0}',
+  'Continue': 'Weiter', 'Let the agent go on from where it stopped (the conversation so far is kept)': 'Den Agent dort weiterarbeiten lassen, wo er aufgehört hat (der bisherige Verlauf bleibt erhalten)',
+  'Continue where you stopped.': 'Mach dort weiter, wo du aufgehört hast.', 'Changes of this request': 'Änderungen dieser Anfrage',
   'Max Auto Continues': 'Max. automatische Fortsetzungen', 'How often per request the agent may be continued automatically.': 'Wie oft der Agent pro Anfrage automatisch fortgesetzt werden darf.',
   'Sub-task Model': 'Modell für Teilaufgaben', 'Model for helper agents (run_subtask), e.g. a smaller, faster model of your server. Empty = the main model.':
     'Modell für Hilfsagenten (run_subtask), z. B. ein kleineres, schnelleres Modell Ihres Servers. Leer = das Hauptmodell.',
@@ -944,7 +959,7 @@ const DE = {
   'The agent has no database session of its own here, so it does not change the database (its statements would share your transaction). Reading and editor or file edits work. For changes, set Preferences > Oracle > Connection > Session mode to Multi or Dual session. Click for the settings.': 'Der Agent hat hier keine eigene Datenbanksitzung und ändert die Datenbank deshalb nicht (seine Anweisungen würden Ihre Transaktion teilen). Lesen und Änderungen in Editor oder Dateien funktionieren. Für Änderungen unter Einstellungen > Oracle > Verbindung den Sitzungsmodus auf Multi- oder Dual-Sitzung stellen. Klicken für die Einstellungen.',
   'Separate Session': 'Eigene Sitzung', 'Use a separate database session for the agent, so it does not touch your transaction.': 'Eine eigene Datenbanksitzung für den Agent verwenden, damit er Ihre Transaktion nicht berührt.',
   'Auto Approve Editor Edits': 'Editor-Änderungen automatisch zulassen', 'Apply editor edits without asking.': 'Editor-Änderungen ohne Rückfrage übernehmen.',
-  'Auto Approve SQL': 'SQL automatisch zulassen', 'Execute SQL and compile without asking. DROP, DELETE and TRUNCATE always ask.': 'SQL ohne Rückfrage ausführen und kompilieren. Bei DROP, DELETE und TRUNCATE wird immer gefragt.',
+  'Auto Approve SQL': 'SQL automatisch zulassen', 'Execute SQL and compile without asking. DROP, DELETE, TRUNCATE and COMMIT always ask.': 'SQL ohne Rückfrage ausführen und kompilieren. Bei DROP, DELETE, TRUNCATE und COMMIT wird immer gefragt.',
   'Auto Approve File Writes': 'Dateiänderungen automatisch zulassen', 'Write files without asking.': 'Dateien ohne Rückfrage schreiben.',
   'Appearance': 'Darstellung', 'Appearance:': 'Darstellung:', 'Theme': 'Farbschema', 'Same as PL/SQL Developer': 'Wie PL/SQL Developer', 'Same as PL/SQL Developer: its color theme mode (Preferences, User Interface, Appearance). In its default mode Auto that is the Windows app mode.': 'Wie PL/SQL Developer: dessen Farbschema-Modus (Einstellungen, Benutzeroberfläche, Darstellung). In seinem Standardmodus „Auto“ ist das der App-Modus von Windows.','Light': 'Hell', 'Dark': 'Dunkel',
   'Size': 'Größe', '110 % (default)': '110 % (Standard)',
@@ -1445,25 +1460,36 @@ function showRun() {
   const full = label + (detail ? ' – ' + detail : '');
   if (hint.title !== full) hint.title = full;
 }
-/** Files the request created or changed that are not open in PL/SQL Developer: a list with Open buttons. */
+/**
+ * What the request changed, at its end: files that are not open in PL/SQL Developer with Open buttons, and – after two or more
+ * changes – everything else too (compiled objects, uncommitted data changes, editor windows, statements). Items of older
+ * chats have no kind: they are files to open.
+ */
 function filesChanged(m) {
-  const items = m.items || [];
+  const items = (m.items || []).map(it => it.kind ? it : Object.assign({ kind: 'file', open: true }, it));
   if (!items.length) return;
+  const onlyFilesToOpen = items.every(it => it.kind === 'file' && it.open);
   const card = el('div', 'filesum');
-  card.appendChild(el('div', 'fhead', icon('newfile') + '<span>' + esc(t(items.length === 1 ? 'Changed file – not open in PL/SQL Developer' : 'Changed files – not open in PL/SQL Developer')) + '</span>'));
+  card.appendChild(el('div', 'fhead', icon(onlyFilesToOpen ? 'newfile' : 'checklist') + '<span>' + esc(onlyFilesToOpen
+    ? t(items.length === 1 ? 'Changed file – not open in PL/SQL Developer' : 'Changed files – not open in PL/SQL Developer')
+    : t('Changes of this request')) + '</span>'));
   const openOne = (it, b) => { send({ type: 'open_file', path: it.path }); b.disabled = true; b.textContent = t('Opened'); };
   const buttons = [];
   items.forEach(it => {
-    const row = el('div', 'frow', '<span class="fpath" title="' + esc(it.path) + '">' + esc(it.label || it.path) + '</span>' +
-      (it.created ? '<span class="ftag">' + esc(t('new')) + '</span>' : ''));
-    const b = el('button', 'small', esc(t('Open')));
-    b.title = t('Open in PL/SQL Developer');
-    b.onclick = () => openOne(it, b);
-    buttons.push([it, b]);
-    row.appendChild(b);
+    if (it.kind === 'more') { card.appendChild(el('div', 'frow', '<span class="fpath">' + esc(it.label) + '</span>')); return; }
+    const what = onlyFilesToOpen ? (it.created ? '<span class="ftag">' + esc(t('new')) + '</span>' : '')
+      : '<span class="fwhat' + (it.kind === 'data' ? ' warn' : '') + '">' + esc(it.what || '') + '</span>';
+    const row = el('div', 'frow', '<span class="fpath" title="' + esc(it.path || it.label) + '">' + esc(it.label || it.path) + '</span>' + what);
+    if (it.kind === 'file' && it.open) {
+      const b = el('button', 'small', esc(t('Open')));
+      b.title = t('Open in PL/SQL Developer');
+      b.onclick = () => openOne(it, b);
+      buttons.push([it, b]);
+      row.appendChild(b);
+    }
     card.appendChild(row);
   });
-  if (items.length > 1) {
+  if (buttons.length > 1) {
     const all = el('button', 'small', esc(t('Open all')));
     all.style.marginTop = '4px';
     all.onclick = () => { buttons.forEach(([it, b]) => { if (!b.disabled) openOne(it, b); }); all.disabled = true; };
@@ -1845,6 +1871,7 @@ function renderDiff(diff) {
 // title, warning and the change itself (diff, or the statement / new file)
 function approvalBody(m) {
   let html = '<div class="ahead">' + icon('shield') + '<span>' + esc(m.title) + '</span></div>';
+  if (m.reason) html += '<div class="why"><b>' + esc(t('Why:')) + '</b>' + esc(m.reason) + '</div>';
   if (m.warning) html += '<div class="warn">' + icon('warning') + esc(m.warning) + '</div>';
   if (m.diff) html += renderDiff(m.diff);
   else if (m.detail) html += '<pre><code>' + highlight(m.detail, m.language || 'sql') + '</code></pre>';
@@ -1863,7 +1890,8 @@ function approval(m) {
   let html = approvalBody(m);
   html += '<div class="aactions">' +
     '<button class="primary" data-a="yes">' + t('Allow') + '</button>' +
-    (m.category && !m.alwaysAsk && !/-destructive$/.test(m.category) ? '<button data-a="always" title="' + t('Allow this and similar actions for the rest of this chat') + '">' + t('Always Allow') + '</button>' : '') +
+    (m.category && !m.alwaysAsk && !/-destructive$/.test(m.category) ? '<button data-a="always" title="' + esc(m.alwaysScope
+      ? t('Allow without asking for the rest of this chat: {0}', m.alwaysScope) : t('Allow this and similar actions for the rest of this chat')) + '">' + t('Always Allow') + '</button>' : '') +
     (m.canDiffInIde ? '<button data-a="diff" title="' + esc(t("Open in PL/SQL Developer's difference viewer")) + '">' + t('Open Diff') + '</button>' : '') +
     '<button data-a="no">' + t('Reject') + '</button>' +
     '<input placeholder="' + t('Feedback for the agent (optional)') + '"></div>';
@@ -1949,6 +1977,8 @@ function compacted(m) {
   append(d);
 }
 function removeEndbar() { const e = messagesEl.querySelector('.endbar'); if (e) e.remove(); }
+/** How the last request ended (from the host): 'completed', 'stopped' or 'failed', and its open tasks. */
+let lastOutcome = null, lastOpenTasks = 0;
 function showEndbar() {
   if (replaying || !messagesEl.querySelector('.msg.user')) return;
   removeEndbar();
@@ -1958,6 +1988,12 @@ function showEndbar() {
     exec.title = t('Switch to Agent mode and let the agent carry out the plan');
     exec.onclick = () => { mode = 'agent'; renderMode(); inputEl.value = t('Execute the plan. Work through all tasks.'); submit(); };
     bar.appendChild(exec);
+  } else if (lastOutcome === 'failed' || lastOutcome === 'stopped' || lastOpenTasks > 0) {
+    // the conversation so far stays (Retry would throw this request's steps away): the agent goes on from where it stopped
+    const cont = el('button', 'primary', icon('play') + '<span>' + t('Continue') + '</span>');
+    cont.title = t('Let the agent go on from where it stopped (the conversation so far is kept)');
+    cont.onclick = () => { inputEl.value = t('Continue where you stopped.'); submit(); };
+    bar.appendChild(cont);
   }
   const r = el('button', null, icon('retry') + '<span>' + t('Retry') + '</span>');
   r.title = t('Remove the last answer and ask again (actions already executed are not undone)');
@@ -2243,6 +2279,7 @@ function replay(events) {
   try { events.forEach(onHost); } finally { replaying = false; }
   Object.keys(approvals).forEach(id => finishApproval(id, 'Not answered', false));
   stick = true; toBottom();
+  lastOutcome = null; lastOpenTasks = 0; // how another chat's last request ended says nothing about this one
   showEndbar();
 }
 
@@ -2250,7 +2287,7 @@ function replay(events) {
 const FIELDS = ['BaseUrl', 'ApiKey', 'Model', 'Temperature', 'MaxTokens', 'ContextWindowTokens', 'DetectContextWindow', 'CompactAtPercent',
   'ScaleWithContextWindow', 'MaxToolOutputChars', 'ContextBudgetChars', 'ExploreMaxChars', 'RequestTimeoutSeconds', 'ExtraBodyJson',
   'UseSystemProxy', 'TrustedCertificates', 'RequestUsage', 'WorkspaceDir', 'ExtraInstructions', 'CompanyRulesPath', 'CompanyRulesEnabled', 'SkillsEnabled', 'SkillsPath', 'SkillsWindowsLogin',
-  'McpConfigPath', 'CustomCommands', 'MaxSteps', 'AutoContinue', 'LimitAutoContinues', 'MaxAutoContinues', 'SubtaskMaxSteps', 'SubtaskModel',
+  'McpConfigPath', 'CustomCommands', 'MaxSteps', 'AutoContinue', 'ExplainChanges', 'LimitAutoContinues', 'MaxAutoContinues', 'SubtaskMaxSteps', 'SubtaskModel',
   'MaxQueryRows', 'ConfirmSlowQuerySeconds', 'ToolTimeoutSeconds', 'MaxToolTimeoutSeconds', 'CompilerWarnings', 'MentionSuggestions', 'ProtectedConnections', 'BackupBeforeChanges',
   'SaveChatHistory', 'ChatHistoryContent', 'ChatRetentionDays', 'BackupRetentionDays', 'LogRetentionDays', 'MemoryEnabled', 'MemoryRetentionDays', 'MemoryMaxChars',
   'ReadOnlyMode', 'SeparateSession', 'AllowChangesInMainSession', 'UseDbaViews', 'DisableParallel', 'AutoApproveEditorEdits', 'AutoApproveSql', 'AutoApproveFileWrites', 'DevTools', 'Theme', 'UiScale', 'Language'];
@@ -2289,9 +2326,12 @@ function fillSettings(cfg) {
 function showLimits() {
   const v = id => Math.max(0, +$(id).value || 0), scale = $('ScaleWithContextWindow').checked;
   const share = s => Math.floor(v('ContextWindowTokens') * 2.8 * s);
-  const tool = Math.max(2000, scale ? Math.max(v('MaxToolOutputChars'), Math.min(200000, share(0.05))) : v('MaxToolOutputChars'));
-  const conv = Math.max(20000, scale ? Math.max(v('ContextBudgetChars'), share(0.65)) : v('ContextBudgetChars'));
-  const dossier = v('ExploreMaxChars') > 0 ? Math.max(2000, v('ExploreMaxChars')) : Math.max(tool, scale ? Math.min(400000, share(0.20)) : 0);
+  // the settings are minimums only as far as they fit into the window (0.15 / 0.65 / 0.25 of it, see AgentConfig)
+  const fit = (n, s) => v('ContextWindowTokens') > 0 ? Math.min(n, share(s)) : n;
+  const tool = Math.max(2000, scale ? fit(Math.max(v('MaxToolOutputChars'), Math.min(200000, share(0.05))), 0.15) : v('MaxToolOutputChars'));
+  const conv = Math.max(20000, scale ? fit(Math.max(v('ContextBudgetChars'), share(0.65)), 0.65) : v('ContextBudgetChars'));
+  const dossier = v('ExploreMaxChars') > 0 ? Math.max(2000, scale ? fit(v('ExploreMaxChars'), 0.25) : v('ExploreMaxChars'))
+    : Math.max(tool, scale ? Math.min(400000, share(0.20)) : 0);
   const num = n => Number(n).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
   $('limitsInfo').textContent = t('In effect: tool results {0}, conversation {1}, object dossier {2} characters.', num(tool), num(conv), num(dossier));
 }
@@ -2993,7 +3033,9 @@ function onHost(m) {
     case 'notice': notice(m.text); break;
     case 'error': error(m.text); break;
     case 'info': info(m.markdown); break;
-    case 'busy': setBusy(m.value); break;
+    case 'busy':
+      if (!m.value) { lastOutcome = m.outcome || null; lastOpenTasks = +m.openTasks || 0; }
+      setBusy(m.value); break;
     case 'settings': if (m.defaultPrompt) defaultPrompt = m.defaultPrompt; openSettings(m.config, m.defaults); break;
     case 'rules_info': $('rulesInfo').textContent = m.text + '\n' + t('Plug-in rules folder: {0}', m.pluginDir); break;
     case 'rules_path': $('CompanyRulesPath').value = m.path; break;

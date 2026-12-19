@@ -1975,17 +1975,34 @@ namespace PlsqlDevAgent.UI
 
         public void Status(string text, string detail) => Post(new JObject { ["type"] = "status", ["text"] = text, ["detail"] = detail ?? "" }, false);
 
+        /// <summary>When the running request started (for the signal at its end).</summary>
+        private DateTime _busySince;
+
+        /// <summary>A request that ran at least this long flashes the window at its end if the user works elsewhere meanwhile.</summary>
+        internal const int FlashAfterSeconds = 15;
+
         public void Busy(bool busy)
         {
-            Post(new JObject { ["type"] = "busy", ["value"] = busy }, false);
-            _ide.SetStatus(busy ? L.T("PL/Pilot is working…") : L.T("PL/Pilot finished."));
+            var busyMessage = new JObject { ["type"] = "busy", ["value"] = busy };
             if (!busy)
             {
-                SaveChat();
-                MainThread.Post(UpdateContext);
-                MainThread.Post(ProcessQueue); // messages sent meanwhile become the next request
+                // the page offers "Continue" after an error, a Stop or a request that ended with open tasks
+                busyMessage["outcome"] = _session?.LastOutcome.ToString().ToLowerInvariant();
+                busyMessage["openTasks"] = _session?.OpenTasksOfLastRequest ?? 0;
             }
+            Post(busyMessage, false);
+            _ide.SetStatus(busy ? L.T("PL/Pilot is working…") : L.T("PL/Pilot finished."));
+            if (busy) { _busySince = DateTime.UtcNow; return; }
+            SaveChat();
+            MainThread.Post(UpdateContext);
+            MainThread.Post(ProcessQueue); // messages sent meanwhile become the next request
+            // the user went on working in the IDE: a longer request's end shows in the taskbar like an approval
+            if ((DateTime.UtcNow - _busySince).TotalSeconds >= FlashAfterSeconds)
+                MainThread.Post(() => { if (Visible && !ContainsFocus) { FlashWindow(Handle, true); FinishedFlashes++; } });
         }
+
+        /// <summary>Test hook: how often the end of a request flashed the window.</summary>
+        public int FinishedFlashes { get; private set; }
 
         public void QueuedDelivered(IReadOnlyList<QueuedMessage> items)
         {
@@ -2017,12 +2034,15 @@ namespace PlsqlDevAgent.UI
                 ["callId"] = callId,
                 ["category"] = request.Category,
                 ["title"] = request.Title,
+                ["reason"] = request.Reason,
                 ["detail"] = request.Detail,
                 ["diff"] = request.Diff,
                 ["warning"] = request.Warning,
                 ["language"] = request.DetailLanguage,
                 ["canDiffInIde"] = _ide.IsReal && _ide.CanShowDifferences && request.DiffLeftText != null,
                 ["alwaysAsk"] = request.AlwaysAsk,
+                // what "Always Allow" would allow for the rest of the chat (its tooltip)
+                ["alwaysScope"] = SqlUtil.ScopeDescription(request.Category),
             });
             MainThread.Post(() =>
             {
@@ -2038,6 +2058,7 @@ namespace PlsqlDevAgent.UI
                 ["type"] = "approval_auto",
                 ["callId"] = callId,
                 ["title"] = request.Title,
+                ["reason"] = request.Reason,
                 ["detail"] = request.Detail,
                 ["diff"] = request.Diff,
                 ["language"] = request.DetailLanguage,

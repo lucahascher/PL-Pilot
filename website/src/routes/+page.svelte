@@ -139,7 +139,7 @@
 		{
 			icon: 'warning',
 			title: 'Dangerous statements always ask',
-			text: '`DROP`, `TRUNCATE`, `DELETE`, `GRANT`, dynamic SQL, `UPDATE` without `WHERE` and logon triggers ask every time — even with auto-approve.'
+			text: '`DROP`, `TRUNCATE`, `DELETE`, `COMMIT`, `GRANT`, dynamic SQL, `UPDATE` without `WHERE` and logon triggers ask every time — even with auto-approve.'
 		},
 		{
 			icon: 'lock',

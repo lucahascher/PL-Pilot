@@ -63,9 +63,11 @@ It was written for locked-down company PCs: it installs **without administrator 
 - **Measures instead of guessing.** Runs a statement and shows the actual plan (estimated vs actual rows per
   step) with its real costs, and proves a rewrite: same rows, numbers before and after. Writes utPLSQL tests,
   runs them and reports failures and code coverage (without utPLSQL: a test block in a Test window).
-- **You stay in control.** Every change needs your approval; you can revert single edits or *rewind* the
-  whole task back to any message or step. Uncommitted DML is shown with Commit / Rollback buttons. Messages you
-  type while the agent works are read after its current step, so you can steer it without stopping it.
+- **You stay in control.** Every change needs your approval and says why it is needed; you can revert single edits
+  or *rewind* the whole task back to any message or step. Uncommitted DML is shown with Commit / Rollback buttons, and
+  a longer task ends with a list of everything it changed. Messages you type while the agent works are read after its
+  current step, so you can steer it without stopping it. *Explain as you work* makes the agent explain its decisions
+  for developers who want to learn the code or Oracle feature at hand.
 - **Safe around production.** Connections that look like production are read-only for the agent,
   destructive statements always ask, PL/SQL units are backed up before they are replaced.
 - **Handles real tasks.** Task list for multi-step work, Plan mode (investigate first, then execute),
@@ -142,6 +144,13 @@ raise the limit as far as your server allows (e.g. 16,000–32,000), or set 0 to
 
 Reasoning output (`reasoning_content` or `<think>` tags) is shown as a collapsible *Thinking* section.
 Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.95}`.
+
+**When the server has a problem:** a busy or restarting server (408, 429, 5xx, also with a `Retry-After`) or a dropped
+connection is asked again up to four times (after 2, 5, 10 and 20 s), with a notice in the chat; errors such as a wrong
+API key or model name are shown at once. An answer that breaks off in the middle stays in the chat and the agent is
+asked to continue it; a server that sends nothing for the *Request Timeout* counts as broken off as well. A tool call
+the server cannot read (Ollama answers 500 "invalid arguments in call to tool …" when a model writes broken JSON) is
+not repeated as it is: the model is told and writes the call again.
 
 ## Using PL/Pilot
 
@@ -225,8 +234,21 @@ Server-specific options can be added as *Extra request JSON*, e.g. `{"top_p": 0.
   missing and act (shown as a notice in the chat).
 - **Longer tasks:** the agent keeps a task list above the input and continues by itself while tasks are
   open, as long as it makes progress – stop it any time. *Settings → Agent → Advanced → Limit Automatic
-  Continuations* caps it per request (off by default). `run_subtask` lets helper agents research in parallel with
-  their own context.
+  Continuations* caps it per request (off by default). Open tasks of a request you stopped (or a plan you did not
+  execute) do not take over your next message: the agent is told about them, but goes on with them only when you say
+  so ("continue", *Continue*, *Execute plan*). When a long task fills the context window, the agent's earlier steps of
+  that task are summarized (your request and the task list stay), just like earlier requests are. `run_subtask` lets
+  helper agents research in parallel with their own context.
+- **Continue or Retry:** after a Stop, an error or a request that ended with open tasks, *Continue* under the answer
+  lets the agent go on from where it stopped, with everything so far. *Retry* removes the last answer and asks again;
+  what that attempt already changed stays in place (undo it with *Rewind*), and the agent is told so, so it does not
+  repeat it blindly.
+- **What a request changed:** a request with two or more changes ends with a list of them – compiled or dropped
+  objects, uncommitted data changes, edited editor windows, files (with *Open* for files that are not open in PL/SQL
+  Developer).
+- **Explain as you work** (*Settings → Agent*, off by default): the agent adds a short "Why" to its decisions that are
+  not obvious and ends with what is worth knowing about Oracle from the task – for developers who want to understand
+  the changes, not only get them. It keeps working on its own; the answers get a little longer.
 - **Code blocks** in answers: copy, insert at the cursor, replace the selection or open in a new SQL window.
 - **History:** chats are saved (if enabled) and can be reopened; ↑ / ↓ recall previous prompts.
 
@@ -273,11 +295,13 @@ changes it in the background (`IDE_SelectWindow`) and your window stays in front
 ## Safety model
 
 **Approvals.** Every change — editor edits, file writes, compiling, executing statements — is shown as a
-card with the SQL or a diff: *Allow*, *Always Allow* (this kind of change, for this chat), *Reject* with
-optional feedback, or *Open Diff* in PL/SQL Developer's difference viewer. Cards never take the keyboard
-focus and ignore input for their first moment, so typing cannot approve them by accident. A change allowed
-without asking (*Always Allow*, or an *Auto approve* setting) still gets its card with the diff or statement,
-marked "Allowed automatically", so you can follow what each step changes.
+card with the SQL or a diff and the agent's reason for it (*Why: …*): *Allow*, *Always Allow*, *Reject* with
+optional feedback, or *Open Diff* in PL/SQL Developer's difference viewer. *Always Allow* covers the same kind of
+change of the same object for the rest of the chat – compiling `EMP_API` again, an `INSERT`/`UPDATE`/`MERGE` on
+`EMP`, an `ALTER` of `EMP`, editor edits, file writes – and its tooltip says exactly what; an `UPDATE` of `DEPT` still
+asks. Cards never take the keyboard focus and ignore input for their first moment, so typing cannot approve them by
+accident. A change allowed without asking (*Always Allow*, or an *Auto approve* setting) still gets its card with the
+diff or statement, marked "Allowed automatically", so you can follow what each step changes.
 
 **Approvals belong to the connection they were shown for.** If PL/SQL Developer switches the connection while a
 database approval card is open, the card is withdrawn and the agent is told why. A database change is pinned to the
@@ -286,7 +310,8 @@ still waited for the agent's session. After *Allow* the production guard and the
 connection you locked (or a protected one you switched to), or a switch to Plan mode, stops the change.
 
 **Always asked**, also with *Auto approve* or *Always Allow*: `DROP` / `TRUNCATE` / `DELETE` (also inside
-PL/SQL blocks and `MERGE`), dynamic SQL, `GRANT` / `REVOKE`, user, role and system changes, scheduler
+PL/SQL blocks and `MERGE`), `COMMIT` and `ROLLBACK` (the agent's changes stay uncommitted until you decide, and can
+be rewound until then), dynamic SQL, `GRANT` / `REVOKE`, user, role and system changes, scheduler
 jobs, `UPDATE` without `WHERE`, queries with PL/SQL in the `WITH` clause, triggers on database or schema
 events (e.g. logon), and writes to git/IDE/agent configuration or script files.
 
@@ -434,11 +459,13 @@ Most settings are self-explanatory there; a few worth knowing:
   literals). `ALTER SESSION ENABLE/FORCE PARALLEL` is refused. If the agent shares your main session (*Separate
   session* off), that session is not altered; the hints still apply.
 - **Sub-task model** lets helper agents use a smaller, faster model.
-- **Size limits** follow the context window (*Limits Follow Context Window*, on by default): one tool result may
-  use 5 % of the window (at least *Max Tool Result*, 40,000 characters), older tool results are shortened only
-  above 65 % (at least *Conversation Budget*, 300,000 characters), and an object dossier may use 20 % (at most
-  400,000 characters; *Object Dossier* sets a fixed size). A 128k model keeps the old limits; with a 1M model a
-  dossier can hold several large packages. The settings page shows the limits in effect.
+- **Size limits** follow the context window (*Limits Follow Context Window*, on by default), down as well as up: one
+  tool result may use 5 % of the window (at least *Max Tool Result*, 40,000 characters, but never more than 15 % of the
+  window), older tool results and the long texts of older tool calls are shortened above 65 % of the window, and an
+  object dossier may use 20 % (at most 400,000 characters; *Object Dossier* sets a fixed size, at most 25 % of the
+  window). A 128k model keeps 40,000 characters per tool result; a 32k model gets about 13,800, so a few results no
+  longer fill its window; with a 1M model a dossier can hold several large packages. With the setting off, the values
+  are used as they are. The settings page shows the limits in effect.
 - **External tools (MCP):** *Add MCP Server*, enter a short name (it prefixes the tool names), the URL —
   Streamable HTTP, usually `http://server:port/mcp`, or `…/sse` for older servers — and, if the server needs one,
   the **access token**: enter only the token, it is sent as `Authorization: Bearer <token>`. Other HTTP headers
@@ -516,7 +543,7 @@ hashes, licenses) and the parts of Windows it runs on (.NET Framework 4.8 with i
 
 ```powershell
 curl.exe -X POST "https://dtrack.example/api/v1/bom" -H "X-Api-Key: $env:DT_API_KEY" `
-  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.12.0" -F "bom=@dist\PLPilot.cdx.json"
+  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.14.0" -F "bom=@dist\PLPilot.cdx.json"
 ```
 
 ### Testing
@@ -542,7 +569,9 @@ curl.exe -X POST "https://dtrack.example/api/v1/bom" -H "X-Api-Key: $env:DT_API_
   (the configured model with a 4,000-line package), `PARALLEL-ONLY` (setting *No parallel execution*), `QUEUE-LLM`
   (the configured model with messages typed while it works: read after a step, the next request, Stop), `MEMORY-LLM`
   (the configured model remembers, merges, uses and forgets; needs `PLSQLDEVAGENT_DATA` set to an empty test folder),
-  `ASK-LLM` (requests that need a decision: does the configured model ask with `ask_user`?).
+  `ASK-LLM` (requests that need a decision: does the configured model ask with `ask_user`?), `REVIEW-LLM` (the
+  configured model with the reasons on approval cards, Stop with open tasks and "continue", *Explain as you work* and
+  the compaction of a long request).
 - A local test database: `docker run -d -p 1521:1521 -e ORACLE_PASSWORD=<pwd> -e APP_USER=scott -e APP_USER_PASSWORD=tiger gvenzl/oracle-free:23-slim-faststart`
   (PL/SQL Developer needs an Oracle client; the Instant Client is enough).
 

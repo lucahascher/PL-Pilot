@@ -432,6 +432,52 @@ namespace PlsqlDevAgent.Util
                 "{0} wurde übersprungen. Seine Datenbankanweisung läuft in der Sitzung des Agenten weiter, bis Oracle sie beendet; der nächste Datenbankzugriff des Agenten wartet darauf.",
             ["{0} did not finish within {1} s, so the agent stopped waiting. The database statement keeps running in the agent's session until Oracle finishes it; the agent's next database access waits for it."] =
                 "{0} war nach {1} s nicht fertig, der Agent wartet nicht mehr darauf. Die Datenbankanweisung läuft in der Sitzung des Agenten weiter, bis Oracle sie beendet; der nächste Datenbankzugriff des Agenten wartet darauf.",
+
+            // 0.14.0: retries, broken-off answers, compaction inside a request, change summary, COMMIT, Always Allow scopes
+            ["The model request failed ({0}). Trying again in {1} s (attempt {2} of {3})."] =
+                "Die Anfrage an das Modell ist fehlgeschlagen ({0}). Neuer Versuch in {1} s (Versuch {2} von {3}).",
+            ["the server sent nothing for {0} s"] = "der Server hat {0} s lang nichts gesendet",
+            ["the server reported an error: {0}"] = "der Server hat einen Fehler gemeldet: {0}",
+            ["the connection closed before the answer was complete"] = "die Verbindung wurde vor dem Ende der Antwort geschlossen",
+            ["The model's answer broke off before any of it arrived ({0})."] = "Die Antwort des Modells brach ab, bevor etwas davon ankam ({0}).",
+            ["The connection to the model broke off during the answer ({0}); continuing automatically ({1})."] =
+                "Die Verbindung zum Modell ist während der Antwort abgebrochen ({0}); wird automatisch fortgesetzt ({1}).",
+            ["The connection to the model broke off during the answer ({0}), so it is incomplete. Send \"continue\" to let the agent go on."] =
+                "Die Verbindung zum Modell ist während der Antwort abgebrochen ({0}), die Antwort ist unvollständig. Mit „weiter“ arbeitet der Agent weiter.",
+            ["the connection broke off"] = "Verbindung abgebrochen",
+            ["The model wrote a call of {0} with arguments the server could not read; it was asked to send it again."] =
+                "Das Modell hat einen Aufruf von {0} mit Argumenten geschrieben, die der Server nicht lesen konnte; es wurde gebeten, ihn erneut zu senden.",
+            ["Compacting the earlier steps of this request…"] = "Die bisherigen Schritte dieser Anfrage werden zusammengefasst…",
+            ["The model summarizes the earlier steps of this request"] = "Das Modell fasst die bisherigen Schritte dieser Anfrage zusammen",
+            ["new file"] = "neue Datei",
+            ["file changed"] = "Datei geändert",
+            ["editor window edited"] = "Editorfenster geändert",
+            ["dropped"] = "gelöscht",
+            ["created"] = "angelegt",
+            ["compiled"] = "kompiliert",
+            ["uncommitted"] = "nicht festgeschrieben",
+            ["executed"] = "ausgeführt",
+            ["… and {0} more"] = "… und {0} weitere",
+            ["This statement commits the open transaction: its changes can no longer be rolled back or rewound."] =
+                "Diese Anweisung schreibt die offene Transaktion fest (COMMIT): Ihre Änderungen lassen sich dann nicht mehr zurückrollen oder zurückspulen.",
+            ["This statement rolls back every uncommitted change of the session."] = "Diese Anweisung rollt alle nicht festgeschriebenen Änderungen der Sitzung zurück.",
+            ["edits of the editor windows"] = "Änderungen in den Editorfenstern",
+            ["writes of project files"] = "Schreiben von Projektdateien",
+            ["running unit tests"] = "Ausführen von Unit-Tests",
+            ["calls of {0} on {1}"] = "Aufrufe von {0} auf {1}",
+            ["statements of this kind"] = "Anweisungen dieser Art",
+            ["compiling {0}"] = "Kompilieren von {0}",
+            ["compiling PL/SQL"] = "Kompilieren von PL/SQL",
+            ["INSERT, UPDATE and MERGE on {0}"] = "INSERT, UPDATE und MERGE auf {0}",
+            ["INSERT, UPDATE and MERGE statements"] = "INSERT-, UPDATE- und MERGE-Anweisungen",
+            ["CREATE, ALTER and COMMENT of {0}"] = "CREATE, ALTER und COMMENT von {0}",
+            ["CREATE, ALTER and COMMENT statements"] = "CREATE-, ALTER- und COMMENT-Anweisungen",
+            ["anonymous PL/SQL blocks"] = "anonyme PL/SQL-Blöcke",
+            ["restoring {0} from a backup"] = "Wiederherstellen von {0} aus einer Sicherung",
+            ["restoring backups"] = "Wiederherstellen von Sicherungen",
+            ["recompiling invalid objects"] = "Neukompilieren ungültiger Objekte",
+            ["measuring data changes (rolled back afterwards)"] = "Messen von Datenänderungen (danach zurückgerollt)",
+            ["{0} statements"] = "{0}-Anweisungen",
         };
     }
 }

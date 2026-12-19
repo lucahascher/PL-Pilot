@@ -334,7 +334,7 @@ namespace PlsqlDevAgent.Agent.Tools
             var statements = invalid.Select(Statement).ToList();
             var approval = await ctx.ApproveAsync(new ApprovalRequest
             {
-                Category = "sql",
+                Category = "sql:recompile",
                 Title = L.T("Recompile {0} invalid objects ({1})", invalid.Count, ctx.Ide.GetContext().ConnectionLabel),
                 Detail = string.Join(";\n", statements) + ";",
             }, ctx.Config.AutoApproveSql);

@@ -60,19 +60,25 @@ namespace PlsqlDevAgent.Agent.Tools
             return (int)Math.Max(MinSeconds, Math.Min(MaxSeconds(cfg), Math.Ceiling(v)));
         }
 
-        /// <summary>The tool's schema for the model; long-running tools get <see cref="ParameterName"/>.</summary>
+        /// <summary>
+        /// The tool's schema for the model; long-running tools get <see cref="ParameterName"/>, the built-in tools that change
+        /// something get <see cref="ChangeReason.ParameterName"/>.
+        /// </summary>
         public static JObject Schema(AgentTool tool, AgentConfig cfg)
         {
             var o = tool.ToOpenAiTool();
-            if (!LongRunning.Contains(tool.Name)) return o;
+            bool timeout = LongRunning.Contains(tool.Name), reason = ChangeReason.Applies(tool);
+            if (!timeout && !reason) return o;
             o = (JObject)o.DeepClone(); // a tool may hand out a shared parameters object
             if (!(o["function"]?["parameters"] is JObject parameters)) return o;
             if (!(parameters["properties"] is JObject props)) parameters["properties"] = props = new JObject();
-            props[ParameterName] = new JObject
-            {
-                ["type"] = "integer",
-                ["description"] = $"Seconds to wait for this call, set from the runtime you expect (default {Seconds(null, cfg, tool.Name)}, at most {MaxSeconds(cfg)}).",
-            };
+            if (reason) props[ChangeReason.ParameterName] = ChangeReason.Schema();
+            if (timeout)
+                props[ParameterName] = new JObject
+                {
+                    ["type"] = "integer",
+                    ["description"] = $"Seconds to wait for this call, set from the runtime you expect (default {Seconds(null, cfg, tool.Name)}, at most {MaxSeconds(cfg)}).",
+                };
             return o;
         }
 

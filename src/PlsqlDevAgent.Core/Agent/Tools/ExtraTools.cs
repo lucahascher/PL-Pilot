@@ -131,7 +131,7 @@ namespace PlsqlDevAgent.Agent.Tools
             var current = Db.CurrentSource(ctx, entry.ObjectType, entry.Owner, entry.Name) ?? "";
             var approval = await ctx.ApproveAsync(new ApprovalRequest
             {
-                Category = "sql",
+                Category = "sql:restore:" + (entry.Owner + "." + entry.Name).ToUpperInvariant(),
                 Title = L.T("Restore {0} from backup {1} ({2})", entry.Label, entry.Id, entry.Time.ToString("yyyy-MM-dd HH:mm")),
                 Diff = LineDiff.Unified(current, source),
                 DiffLeftCaption = L.T("Current database version"),

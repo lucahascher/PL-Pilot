@@ -185,7 +185,7 @@ namespace PlsqlDevAgent.Agent
             new ChatCommand { Name = "optimize", Description = "Analyse and improve performance (measures the statements)",
                 Prompt = $"Analyse the performance of {Target}. Use explain_plan for the SQL statements and check the tables' indexes and optimizer statistics (describe_object with include_statistics). " +
                          "Measure the expensive queries with measure_sql (actual plan: compare E-Rows with A-Rows). Suggest concrete improvements (rewrites, indexes, bulk processing; hints only if justified); " +
-                         "for a rewritten query, prove it with measure_sql and compare_sql (runs=2): same rows and the numbers before and after. Do not change anything yet.\n\n$ARGUMENTS" },
+                         "for a rewritten query, prove it with one measure_sql call that has the rewrite in its parameter compare_sql (runs=2): same rows and the numbers before and after. Do not change anything yet.\n\n$ARGUMENTS" },
             new ChatCommand { Name = "fix", Description = "Compile the active editor and fix all errors",
                 Prompt = "Compile the code in the active editor and fix all compilation errors (edit the editor, then compile again) until it compiles cleanly. " +
                          "If a runtime error stack (ORA-06512 lines) is given below, resolve it with resolve_error_stack and fix the cause instead. Explain briefly what was wrong.\n\n$ARGUMENTS" },

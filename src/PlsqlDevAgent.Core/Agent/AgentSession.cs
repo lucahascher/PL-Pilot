@@ -50,7 +50,10 @@ namespace PlsqlDevAgent.Agent
         void Busy(bool busy);
         /// <summary>Queued messages of the user were handed to the model in the running request (after a step).</summary>
         void QueuedDelivered(IReadOnlyList<QueuedMessage> items);
-        /// <summary>Files the request created or changed that are not open in the IDE ({path, label, created}).</summary>
+        /// <summary>
+        /// What the request changed, at its end: {kind ("file", "editor", "db", "data", "sql", "more"), label, what} – files
+        /// also {path, created, open: not open in the IDE, so the card offers to open it}.
+        /// </summary>
         void FilesChanged(JArray files);
     }
 
@@ -72,6 +75,8 @@ namespace PlsqlDevAgent.Agent
     {
         private const string SummaryPrefix = "[Summary of the earlier conversation – older messages were compacted to save context]";
         private const string AutoContinuePrefix = "[auto-continue]";
+        /// <summary>Start of the plug-in's notes to the model (also as user messages of their own within a request).</summary>
+        private const string NotePrefix = "[Note from PL/Pilot:";
 
         private readonly IIde _ide;
         private readonly IAgentUi _ui;
@@ -193,14 +198,45 @@ namespace PlsqlDevAgent.Agent
             Log.Info($"Active window {(excluded ? "excluded from" : "included in")} the chat: {key}");
         }
 
+        /// <summary>The agent wrote its task list (update_tasks): it belongs to the running request from now on.</summary>
         private void SetTasks(JArray tasks)
         {
             _tasks = (JArray)tasks.DeepClone();
+            _tasksCurrent = true;
             _ui.Tasks(CurrentTasks);
         }
 
         private List<string> OpenTasks() =>
             _tasks.Where(t => (string)t["status"] != "completed").Select(t => (string)t["content"]).ToList();
+
+        /// <summary>
+        /// The task list belongs to the running request: the agent wrote it in this request, or the request continues the
+        /// earlier work ("continue", Execute plan). Open tasks of an earlier request (stopped, planned, or one that ended with
+        /// open tasks) do not make the agent go on by itself in a request about something else.
+        /// </summary>
+        private volatile bool _tasksCurrent;
+
+        /// <summary>The open tasks the agent is continued with (see <see cref="_tasksCurrent"/>).</summary>
+        private List<string> CurrentOpenTasks() => _tasksCurrent ? OpenTasks() : new List<string>();
+
+        /// <summary>Open tasks of the last request's own task list (not of an earlier one it did not work on).</summary>
+        public int OpenTasksOfLastRequest => CurrentOpenTasks().Count;
+
+        /// <summary>
+        /// The message asks the agent to go on with the earlier work: "continue", "weiter", "mach weiter, aber …", the Execute plan
+        /// and Continue buttons. A message that only starts with such a word ("Weiter unten …") does not count.
+        /// </summary>
+        public static bool IsContinuation(string text)
+        {
+            var t = (text ?? "").Trim();
+            return t.Length > 0 && t.Length <= 300 && ContinuationPattern.IsMatch(t);
+        }
+
+        private static readonly Regex ContinuationPattern = new Regex(
+            @"^\W*(?:please\s+|bitte\s+)?(?:continue|go\s+on|carry\s+on|keep\s+going|proceed|resume|weiter|mach(?:e|en)?\s+(?:bitte\s+)?weiter|weitermachen|fortfahren|fahre?\s+(?:bitte\s+)?fort|" +
+            @"continue\s+where\s+you\s+(?:stopped|left\s+off)|execute\s+the\s+plan|führe?\s+den\s+plan\s+aus|plan\s+ausführen|mach(?:e)?\s+dort\s+weiter)" +
+            @"(?:\s*$|\s*[.,!;:]|\s+(?:bitte|please|with|mit|and|und|but|aber|from|ab|where|wo)\b)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         public void UpdateConfig(AgentConfig config)
         {
@@ -402,6 +438,7 @@ namespace PlsqlDevAgent.Agent
             _systemPrompt = null;
             _ctx.ResetSchemaCache();
             _tasks = new JArray();
+            _tasksCurrent = false;
             _ctx.ChangeTarget.Value = null; // asked again in the next chat
             _ui.Tasks(new JArray());
             _ui.ContextUsage(0, Config.ContextWindowTokens, true);
@@ -421,18 +458,31 @@ namespace PlsqlDevAgent.Agent
             _ui.ContextUsage(EstimateTokens(), Config.ContextWindowTokens, true);
         }
 
-        /// <summary>The task list as of the last update_tasks call in the history (empty if there is none).</summary>
+        /// <summary>
+        /// The task list as of the last update_tasks call in the history (empty if there is none) – or as of a compaction
+        /// of the steps of a request, which keeps the list in its summary block. It belongs to no request yet.
+        /// </summary>
         private void RestoreTasksFromHistory()
         {
-            var lastTasks = _history.Where(m => m["tool_calls"] is JArray).SelectMany(m => (JArray)m["tool_calls"])
-                .LastOrDefault(c => (string)c["function"]?["name"] == "update_tasks");
             JArray tasks = null;
-            if (lastTasks != null)
+            foreach (var m in _history.OfType<JObject>())
             {
-                try { tasks = UpdateTasksTool.Normalize(JObject.Parse((string)lastTasks["function"]["arguments"]), out _); }
-                catch { }
+                if (m["tool_calls"] is JArray calls)
+                {
+                    var call = calls.LastOrDefault(c => (string)c["function"]?["name"] == "update_tasks");
+                    if (call == null) continue;
+                    try { tasks = UpdateTasksTool.Normalize(JObject.Parse((string)call["function"]["arguments"]), out _) ?? tasks; }
+                    catch { }
+                }
+                else if ((string)m["role"] == "user" && Regex.Match((string)m["content"] ?? "", @"<compacted_progress>[\s\S]*?^" + Regex.Escape(CompactedTasksLabel) + @" (\[.*\])\s*$",
+                             RegexOptions.Multiline) is Match saved && saved.Success)
+                {
+                    try { tasks = UpdateTasksTool.Normalize(new JObject { ["tasks"] = JArray.Parse(saved.Groups[1].Value) }, out _) ?? tasks; }
+                    catch { }
+                }
             }
             SetTasks(tasks ?? new JArray());
+            _tasksCurrent = false;
         }
 
         public void Cancel()
@@ -485,7 +535,11 @@ namespace PlsqlDevAgent.Agent
             else _ui.Notice(L.T("Agent mode: from its next step the agent may carry out changes (each one needs your approval)."));
         }
 
-        /// <summary>Removes the last answer (everything after the last user message) and asks again.</summary>
+        /// <summary>
+        /// Removes the last answer (everything after the last user message) and asks again. The task list goes back to the
+        /// state before the request, and the model is told what the discarded attempt changed and is still in place (its
+        /// edits, compiled objects, uncommitted statements are not undone) – so it does not, e.g., insert the same rows again.
+        /// </summary>
         public bool Retry()
         {
             if (IsBusy) return false;
@@ -493,7 +547,35 @@ namespace PlsqlDevAgent.Agent
             if (idx < 0) return false;
             var text = StripInjectedBlocks((string)_history[idx]["content"]);
             while (_history.Count > idx) _history.RemoveAt(_history.Count - 1);
+            RestoreTasksFromHistory();
+            if (ChangesStillInPlace(_checkpoint) is string changes)
+                AddNote("The user discarded your earlier attempt at this request (Retry), but its changes were not undone and are still in place: " +
+                        changes + ". Take them into account: do not repeat them blindly.");
             return Send(text, _lastPlanMode, selection: _requestSelection); // the same request: the same selection
+        }
+
+        /// <summary>The recorded changes of a request that are not undone, oldest first ("…; …"), or null if there are none.</summary>
+        private string ChangesStillInPlace(string checkpoint)
+        {
+            var journal = Journal;
+            var start = journal?.StartOfCheckpoint(checkpoint);
+            if (start == null) return null;
+            var open = journal.OpenFrom(start.Value).Where(r => r.Checkpoint == checkpoint).OrderBy(r => r.Seq).ToList();
+            if (open.Count == 0) return null;
+            return string.Join("; ", open.Select(r => DescribeChange(r)).Distinct());
+        }
+
+        /// <summary>One change for the model ("compiled PACKAGE BODY SCOTT.EMP_API", "uncommitted: update emp …").</summary>
+        private static string DescribeChange(ChangeRecord r)
+        {
+            switch (r.Kind)
+            {
+                case ChangeRecord.Editor: return "edited the editor window " + r.Label;
+                case ChangeRecord.File: return (r.Before == null ? "created the file " : "changed the file ") + (r.Path ?? r.Label);
+                case ChangeRecord.Database: return (r.After == null ? "dropped " : "compiled ") + r.Label;
+                case ChangeRecord.Data: return "uncommitted data change: " + r.Label;
+                default: return "executed: " + r.Label;
+            }
         }
 
         /// <summary>Summarizes the whole conversation now (/compact).</summary>
@@ -586,6 +668,7 @@ namespace PlsqlDevAgent.Agent
             // without a session of its own the agent shares the session of the user's windows: they may have switched its schema
             if (!_ide.UsesOwnSession) _ctx.ResetSchemaCache();
             _userSchema = null; // read for the context block of the request
+            _requestCompactedAt = -1;
             int changes = _ctx.SessionChanges, generation = DatabaseGeneration;
             var checkpoint = _checkpoint;
             _livePlanMode = planMode;
@@ -602,9 +685,14 @@ namespace PlsqlDevAgent.Agent
             }
         }
 
+        /// <summary>Most entries of the end-of-request summary; the rest is counted.</summary>
+        internal const int MaxSummaryItems = 12;
+
         /// <summary>
-        /// Files this request created or changed that are not open in PL/SQL Developer: listed at the end with an Open button,
-        /// so the user sees them (user request 2026-12: new files of a plan were easy to miss). Undone changes do not count.
+        /// What this request changed, at its end: files it created or changed that are not open in PL/SQL Developer get an
+        /// Open button (user request 2026-12: new files of a plan were easy to miss); with two or more changes the card lists
+        /// all of them – compiled and dropped objects, uncommitted data changes, edited editor windows, executed statements – so
+        /// the user can see the whole effect of a long task in one place. Undone changes do not count.
         /// </summary>
         private void ReportChangedFiles(string checkpoint)
         {
@@ -613,23 +701,52 @@ namespace PlsqlDevAgent.Agent
                 var journal = Journal;
                 var start = journal?.StartOfCheckpoint(checkpoint);
                 if (start == null) return;
-                // oldest first: the first change of a file tells whether the request created it
-                var changes = journal.OpenFrom(start.Value).Where(c => c.Kind == ChangeRecord.File && !string.IsNullOrEmpty(c.Path))
+                // oldest first: the first change of a file tells whether the request created it; the user's own Insert buttons
+                // (no tool call) are not the agent's changes
+                var changes = journal.OpenFrom(start.Value).Where(c => c.CallId != null && (c.Kind != ChangeRecord.File || !string.IsNullOrEmpty(c.Path)))
                     .OrderBy(c => c.Seq).ToList();
                 if (changes.Count == 0) return;
                 var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var f in _ide.GetOpenFiles())
                     try { open.Add(System.IO.Path.GetFullPath(f)); } catch { }
                 var items = new JArray();
-                foreach (var g in changes.GroupBy(c => System.IO.Path.GetFullPath(c.Path), StringComparer.OrdinalIgnoreCase))
+                bool fileToOpen = false;
+                // one entry per file, window or object (compiled three times is one change), in the order of the first change
+                foreach (var g in changes.GroupBy(c => c.Kind == ChangeRecord.File ? "file|" + System.IO.Path.GetFullPath(c.Path)
+                                                       : c.Kind == ChangeRecord.Data || c.Kind == ChangeRecord.NotUndoable ? c.Kind + "|" + c.Seq
+                                                       : c.Kind + "|" + c.Label, StringComparer.OrdinalIgnoreCase))
                 {
-                    if (open.Contains(g.Key) || !System.IO.File.Exists(g.Key)) continue;
                     var first = g.First();
-                    items.Add(new JObject { ["path"] = g.Key, ["label"] = first.Label ?? System.IO.Path.GetFileName(g.Key), ["created"] = first.Before == null });
+                    var last = g.Last();
+                    if (first.Kind == ChangeRecord.File)
+                    {
+                        var path = System.IO.Path.GetFullPath(first.Path);
+                        if (!System.IO.File.Exists(path)) continue;
+                        bool notOpen = !open.Contains(path);
+                        fileToOpen |= notOpen;
+                        items.Add(new JObject
+                        {
+                            ["kind"] = "file", ["path"] = path, ["label"] = first.Label ?? System.IO.Path.GetFileName(path), ["created"] = first.Before == null,
+                            ["open"] = notOpen, ["what"] = first.Before == null ? L.T("new file") : L.T("file changed"),
+                        });
+                        continue;
+                    }
+                    items.Add(new JObject
+                    {
+                        ["kind"] = first.Kind, ["label"] = first.Label ?? "",
+                        ["what"] = first.Kind == ChangeRecord.Editor ? L.T("editor window edited")
+                                 : first.Kind == ChangeRecord.Database ? (last.After == null ? L.T("dropped") : first.Before == null ? L.T("created") : L.T("compiled"))
+                                 : first.Kind == ChangeRecord.Data ? L.T("uncommitted")
+                                 : L.T("executed"),
+                    });
                 }
-                if (items.Count > 0) _ui.FilesChanged(items);
+                // a single change is on its card already – unless it is a file to open
+                if (items.Count == 0 || (items.Count < 2 && !fileToOpen)) return;
+                var shown = new JArray(items.Take(MaxSummaryItems));
+                if (items.Count > MaxSummaryItems) shown.Add(new JObject { ["kind"] = "more", ["label"] = L.T("… and {0} more", items.Count - MaxSummaryItems) });
+                _ui.FilesChanged(shown);
             }
-            catch (Exception ex) { Log.Warn("Listing the files the request changed failed: " + ex.Message); }
+            catch (Exception ex) { Log.Warn("Listing the changes of the request failed: " + ex.Message); }
         }
 
         private int DatabaseGeneration { get { lock (_databaseLock) return _databaseGeneration; } }
@@ -705,8 +822,27 @@ namespace PlsqlDevAgent.Agent
             _ctx.PlanMode = planMode; // read-only tools that could change data (measure_sql with DML) check it
             var notes = new List<string>();
             while (_notes.TryDequeue(out var n)) notes.Add(n);
+            // open tasks of an earlier request: continued only when this message asks for it ("continue", Execute plan);
+            // otherwise the agent is told about them but not driven back to them (user report: a quick question after Stop
+            // made the agent resume the stopped work)
+            bool continuesEarlierWork = IsContinuation(userText);
+            var earlierOpen = OpenTasks();
+            _tasksCurrent = continuesEarlierWork && earlierOpen.Count > 0;
+            if (earlierOpen.Count > 0)
+            {
+                int done = _tasks.Count - earlierOpen.Count;
+                notes.Add(continuesEarlierWork
+                    ? $"Your task list ({done}/{_tasks.Count} completed) is still open: {string.Join("; ", earlierOpen)}. Continue with it."
+                    : $"The task list of an earlier request still has open tasks ({string.Join("; ", earlierOpen)}). This message is a new request: " +
+                      "work on it and do not continue those tasks unless it asks for that. When you plan this request, replace the list with update_tasks.");
+            }
             if (LocalChanges.Describe(_ctx.ChangeTarget.Value) is string target)
                 notes.Add($"Changes of objects that also have local source files go to: {target} (the user's choice in this chat).");
+            // small models follow a note in the message better than a rule deep in the system prompt (gemma4:12b explained
+            // well but without the "Worth knowing" part)
+            if (Config.ExplainChanges)
+                notes.Add("Explain as you work is on: add a short \"Why:\" before each decision that is not obvious, and end your final " +
+                          "answer with a short \"Worth knowing\" section (heading in the user's language, e.g. \"Wissenswert\").");
             // models tend to save memories only when asked: a correction or a "we always …" in the message is pointed out
             if (Config.MemoryEnabled && _typedRequest && MemoryStore.StatesPreference(userText)) notes.Add(MemoryStore.PreferenceNote);
             string contextBlock;
@@ -804,7 +940,19 @@ namespace PlsqlDevAgent.Agent
                 AssistantTurn turn;
                 try
                 {
-                    turn = await _client.StreamChatAsync(Config, messages, toolSchemas, new Sink(_ui, messageId, () => _ctx.EditorBinding?.Value?.NameUi), ct).ConfigureAwait(false);
+                    turn = await _client.StreamChatAsync(Config, messages, toolSchemas, new Sink(_ui, messageId, () => _ctx.EditorBinding?.Value?.NameUi), ct,
+                        onRetry: _ui.Notice).ConfigureAwait(false);
+                }
+                catch (LlmException ex) when (ex.InvalidToolCall && ++rawToolCalls <= 2)
+                {
+                    // the model wrote a tool call the server could not parse (Ollama answers HTTP 500, seen with gemma4:12b and a
+                    // large edit_object_source): the same request would produce the same call – the model is told and sends it again
+                    var name = ex.ToolName ?? "a tool";
+                    Log.Warn($"The server rejected a tool call of the model ({name}): {ex.ServerError}");
+                    _ui.Notice(L.T("The model wrote a call of {0} with arguments the server could not read; it was asked to send it again.", name));
+                    _history.Add(new JObject { ["role"] = "assistant", ["content"] = $"[call of {name} with invalid JSON arguments – rejected by the server, not executed]" });
+                    _history.Add(new JObject { ["role"] = "user", ["content"] = InvalidToolCallNote(name, ex.ServerError) });
+                    continue;
                 }
                 finally
                 {
@@ -819,6 +967,10 @@ namespace PlsqlDevAgent.Agent
                 // a tool call the model wrote as template text (the server did not turn it into a call, typically because
                 // the output limit cut it off): not an answer – keep only the text before it and tell the model
                 bool cutOff = turn.FinishReason == "length";
+                // the connection broke off in the middle of the answer (after part of it was shown, so it was not simply sent
+                // again): like a cut-off, the text is incomplete and a tool call being written is not executed
+                bool interrupted = turn.FinishReason == OpenAiClient.Interrupted;
+                bool truncated = cutOff || interrupted;
                 if (turn.RawToolCallAt >= 0 && turn.ToolCalls.Count == 0)
                 {
                     int at = OpenAiClient.RawToolCallIndex(turn.Content);
@@ -869,27 +1021,30 @@ namespace PlsqlDevAgent.Agent
                 {
                     // Self-prompting: keep the agent going while its task list has open items (or it was cut off),
                     // but only if it made progress since the last nudge, so it cannot loop without doing anything.
-                    var open = OpenTasks();
+                    var open = CurrentOpenTasks();
                     // "I start by reading the ticket." – and no tool call: the model announced its next step and forgot the call
-                    bool announced = !cutOff && open.Count == 0 && AnnouncesNextStep(turn.Content);
+                    bool announced = !truncated && open.Count == 0 && AnnouncesNextStep(turn.Content);
                     // the user sent a message meanwhile: the model handed the turn back, so that message is the next request
                     // (the chat window sends it when this run has ended) – no self-prompting in between
                     bool userWaiting = HasQueuedMessages;
                     // open tasks, and the answer ends with a question to the user in its text (instead of ask_user)
-                    bool askedUser = !cutOff && open.Count > 0 && EndsWithQuestion(turn.Content);
+                    bool askedUser = !truncated && open.Count > 0 && EndsWithQuestion(turn.Content);
                     // "Soll ich diese Löschung durchführen?" – asking permission for the change (and often hiding a choice in it)
                     // once per request: asked again after the nudge, the question stands (and a model that repeats its whole
                     // work before asking again – seen with the scripted demo – would otherwise loop up to the auto-continue limit)
-                    bool asksPermission = !cutOff && open.Count == 0 && !guard.ReadOnly && !permissionNudged && AsksPermission(turn.Content);
+                    bool asksPermission = !truncated && open.Count == 0 && !guard.ReadOnly && !permissionNudged && AsksPermission(turn.Content);
                     // the limit was reached while the model was still thinking: its thinking is not sent back, so "continue where
                     // you stopped" only made it think the same again (seen with gemma4:12b: two cut-offs of ~25,000 characters)
                     bool cutWhileThinking = cutOff && string.IsNullOrWhiteSpace(turn.Content) && turn.Reasoning.Length > 0;
-                    if (Config.AutoContinue && !planMode && !userWaiting && MayContinue(continues) && progressSinceNudge && (open.Count > 0 || cutOff || announced || asksPermission))
+                    if (Config.AutoContinue && !planMode && !userWaiting && MayContinue(continues) && progressSinceNudge && (open.Count > 0 || truncated || announced || asksPermission))
                     {
                         continues++;
                         progressSinceNudge = false;
                         if (asksPermission && !cutWhileThinking && !announced) permissionNudged = true;
-                        var nudge = cutWhileThinking
+                        var nudge = interrupted
+                            ? $"{AutoContinuePrefix} The connection to the model broke off while you were answering, so your last answer is " +
+                              "incomplete (a tool call you were writing was not executed). Continue exactly where you stopped."
+                            : cutWhileThinking
                             ? $"{AutoContinuePrefix} Your thinking reached the output limit (max_tokens, {Config.MaxTokens} tokens) before you " +
                               "answered or called a tool, and it is lost. Do not think it all through again: decide on the next step from " +
                               "what you know, keep your reasoning short, and act now (a tool call or the answer)."
@@ -912,7 +1067,9 @@ namespace PlsqlDevAgent.Agent
                               "Continue working on them now and update the task list as you go. If you need a decision from the user, ask " +
                               "it with ask_user; if you are blocked, say exactly what you need, and if a task is no longer needed, mark it completed.";
                         _history.Add(new JObject { ["role"] = "user", ["content"] = nudge });
-                        _ui.Notice(cutWhileThinking
+                        _ui.Notice(interrupted
+                            ? L.T("The connection to the model broke off during the answer ({0}); continuing automatically ({1}).", turn.InterruptReason, ContinueCount(continues))
+                            : cutWhileThinking
                             ? L.T("The model was still thinking when it reached the answer length limit (Settings, Max Tokens: {0}); continuing automatically and asking it to think less ({1}).", Config.MaxTokens.ToString("N0", L.Culture), ContinueCount(continues))
                             : cutOff
                             ? L.T("The answer was cut off at the answer length limit (Settings, Max Tokens: {0}), continuing automatically ({1}).", Config.MaxTokens.ToString("N0", L.Culture), ContinueCount(continues))
@@ -923,7 +1080,9 @@ namespace PlsqlDevAgent.Agent
                             : L.T("{0} open task(s), continuing automatically ({1}).", open.Count, ContinueCount(continues)));
                         continue;
                     }
-                    if (cutOff)
+                    if (interrupted)
+                        _ui.Notice(L.T("The connection to the model broke off during the answer ({0}), so it is incomplete. Send \"continue\" to let the agent go on.", turn.InterruptReason));
+                    else if (cutOff)
                         _ui.Notice(L.T("The answer was cut off at the answer length limit (Settings, Max Tokens: {0}). The model's thinking counts too: raise the limit if your server allows it, or set 0 to let the server decide.", Config.MaxTokens.ToString("N0", L.Culture)));
                     else if (string.IsNullOrWhiteSpace(turn.Content))
                         _ui.Notice(L.T("The model returned an empty answer."));
@@ -934,8 +1093,9 @@ namespace PlsqlDevAgent.Agent
 
                 // a tool call cut off by the output limit is not executed: no progress (otherwise "I will do X" + another
                 // cut-off call could be continued again and again, each time at the cost of a full max_tokens answer)
-                if (!cutOff) progressSinceNudge = true;
+                if (!truncated) progressSinceNudge = true;
                 var calls = turn.ToolCalls;
+                var truncation = cutOff ? "length" : interrupted ? OpenAiClient.Interrupted : null;
                 for (int i = 0; i < calls.Count;)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -945,8 +1105,8 @@ namespace PlsqlDevAgent.Agent
                     while (batchEnd < calls.Count && CanRunInParallel(calls[batchEnd], tools)) batchEnd++;
                     var batch = calls.Skip(i).Take(Math.Max(1, batchEnd - i)).ToList();
                     var results = batch.Count == 1
-                        ? new[] { await ExecuteToolAsync(batch[0], tools, cutOff).ConfigureAwait(false) }
-                        : await Task.WhenAll(batch.Select(c => ExecuteToolAsync(c, tools, cutOff))).ConfigureAwait(false);
+                        ? new[] { await ExecuteToolAsync(batch[0], tools, truncation).ConfigureAwait(false) }
+                        : await Task.WhenAll(batch.Select(c => ExecuteToolAsync(c, tools, truncation))).ConfigureAwait(false);
                     for (int k = 0; k < batch.Count; k++)
                         _history.Add(new JObject { ["role"] = "tool", ["tool_call_id"] = batch[k].Id, ["content"] = results[k] });
                     i += batch.Count;
@@ -981,7 +1141,7 @@ namespace PlsqlDevAgent.Agent
                 bool tasksUpdated = calls.Any(c => c.Name == "update_tasks");
                 bool changed = calls.Any(c => tools.FirstOrDefault(t => t.Name == c.Name)?.Mutating == true);
                 turnsSinceTasks = tasksUpdated ? 0 : turnsSinceTasks + 1;
-                if (!tasksUpdated && (changed || turnsSinceTasks >= TaskNoteAfterTurns) && OpenTasks().Count > 0
+                if (!tasksUpdated && (changed || turnsSinceTasks >= TaskNoteAfterTurns) && CurrentOpenTasks().Count > 0
                     && _history.Last is JObject newest && (string)newest["role"] == "tool")
                 {
                     newest["content"] = (string)newest["content"] + "\n\n" + TaskNote(_tasks);
@@ -1100,7 +1260,7 @@ namespace PlsqlDevAgent.Agent
         private bool IsFinalBookkeeping(List<ToolCall> calls)
         {
             if (calls.Count == 0 || !calls.All(c => c.Name == "update_tasks" || c.Name == SaveMemoryTool.ToolName)) return false;
-            if (OpenTasks().Count > 0) return false;
+            if (CurrentOpenTasks().Count > 0) return false;
             if (calls.Any(c => c.Name == "update_tasks") && _tasks.Count == 0) return false;
             var ids = new HashSet<string>(calls.Where(c => c.Name == SaveMemoryTool.ToolName).Select(c => c.Id));
             return _history.Where(m => (string)m["role"] == "tool" && ids.Contains((string)m["tool_call_id"]))
@@ -1130,6 +1290,12 @@ namespace PlsqlDevAgent.Agent
             "the database with edit_object_source (only the changed lines, any unit size), compile the editor text with compile_plsql " +
             "from_editor=true and project files with compile_plsql file=...; write large new code in several smaller steps " +
             "(e.g. edit_editor per subprogram). Continue now with such a smaller step.]";
+
+        /// <summary>For the model: the server could not parse its last tool call.</summary>
+        internal static string InvalidToolCallNote(string tool, string serverError) =>
+            $"[Note from PL/Pilot: the server could not parse the arguments of your last call of {tool} ({serverError}), so it was NOT " +
+            "executed. Send it again with valid JSON arguments: inside strings escape double quotes, backslashes and line breaks " +
+            "(\\\", \\\\, \\n). For a long change use several smaller calls (e.g. edit_object_source with fewer, shorter edits).]";
 
         /// <summary>Model turns in a row with only lookups (no change, no task progress) before the focus note.</summary>
         public const int FocusNudgeAfterTurns = 10;
@@ -1253,15 +1419,47 @@ namespace PlsqlDevAgent.Agent
             Log.Info($"Sub-task started ({cfg.Model}): " + (task.Length > 200 ? task.Substring(0, 200) : task));
             var watch = System.Diagnostics.Stopwatch.StartNew();
 
+            int rawToolCalls = 0;
+            bool thinkingNudged = false;
+            Action<string> onRetry = parentCallId == null ? (Action<string>)_ui.Notice : text => _ui.SubtaskStep(parentCallId, text);
             for (int step = 0; step < Math.Max(1, Config.SubtaskMaxSteps); step++)
             {
                 ct.ThrowIfCancellationRequested();
-                var turn = await _client.StreamChatAsync(cfg, messages, schemas, null, ct).ConfigureAwait(false);
+                AssistantTurn turn;
+                try { turn = await _client.StreamChatAsync(cfg, messages, schemas, null, ct, onRetry).ConfigureAwait(false); }
+                catch (LlmException ex) when (ex.InvalidToolCall && rawToolCalls++ < 2)
+                {
+                    var name = ex.ToolName ?? "a tool";
+                    messages.Add(new JObject { ["role"] = "assistant", ["content"] = $"[call of {name} with invalid JSON arguments – rejected by the server, not executed]" });
+                    messages.Add(new JObject { ["role"] = "user", ["content"] = InvalidToolCallNote(name, ex.ServerError) });
+                    continue;
+                }
                 var assistant = new JObject { ["role"] = "assistant", ["content"] = string.IsNullOrEmpty(turn.Content) && turn.ToolCalls.Count > 0 ? null : turn.Content ?? "" };
                 if (turn.ToolCalls.Count == 0)
                 {
-                    Log.Info($"Sub-task finished after {step + 1} turn(s) in {watch.Elapsed.TotalSeconds:0.0} s");
-                    return string.IsNullOrWhiteSpace(turn.Content) ? "(the helper returned an empty report)" : turn.Content;
+                    // like the agent: a tool call written as template text was not executed, and thinking cut off at the output
+                    // limit is lost – the helper is told once (twice for the text calls) instead of returning that as its report
+                    if (turn.RawToolCallAt >= 0 && rawToolCalls++ < 2)
+                    {
+                        int at = OpenAiClient.RawToolCallIndex(turn.Content);
+                        messages.Add(new JObject { ["role"] = "assistant", ["content"] = (at >= 0 ? turn.Content.Substring(0, at) : turn.Content).TrimEnd() + "\n[tool call written as plain text, not executed]" });
+                        messages.Add(new JObject { ["role"] = "user", ["content"] = "[Note: your last tool call arrived as plain text, so it was NOT executed. Call the tool through the normal " +
+                                                                                    "tool calling mechanism; keep its arguments short.]" });
+                        continue;
+                    }
+                    if (turn.FinishReason == "length" && string.IsNullOrWhiteSpace(turn.Content) && turn.Reasoning.Length > 0 && !thinkingNudged)
+                    {
+                        thinkingNudged = true;
+                        messages.Add(new JObject { ["role"] = "assistant", ["content"] = "" });
+                        messages.Add(new JObject { ["role"] = "user", ["content"] = "[Note: your thinking reached the output limit before you answered, and it is lost. " +
+                                                                                    "Keep your reasoning short and act now: a tool call or your report.]" });
+                        continue;
+                    }
+                    Log.Info($"Sub-task finished after {step + 1} turn(s) in {watch.Elapsed.TotalSeconds:0.0} s ({turn.FinishReason ?? "-"})");
+                    if (string.IsNullOrWhiteSpace(turn.Content)) return "(the helper returned an empty report)";
+                    return turn.FinishReason == "length" || turn.FinishReason == OpenAiClient.Interrupted
+                        ? turn.Content + "\n\n[the report broke off here" + (turn.FinishReason == "length" ? " at the output limit]" : ": the connection to the model was lost]")
+                        : turn.Content;
                 }
                 int n = 0;
                 foreach (var call in turn.ToolCalls) if (string.IsNullOrEmpty(call.Id)) call.Id = $"sub_{step}_{n++}";
@@ -1314,15 +1512,17 @@ namespace PlsqlDevAgent.Agent
 
             // step limit reached: ask for the report without tools
             messages.Add(new JObject { ["role"] = "user", ["content"] = "Stop investigating now and write your report with what you found so far." });
-            var final = await _client.StreamChatAsync(cfg, messages, null, null, ct).ConfigureAwait(false);
+            var final = await _client.StreamChatAsync(cfg, messages, null, null, ct, onRetry).ConfigureAwait(false);
             Log.Info($"Sub-task reached the step limit, report after {watch.Elapsed.TotalSeconds:0.0} s");
             return string.IsNullOrWhiteSpace(final.Content) ? "(the helper ran out of steps without a report)" : final.Content;
         }
 
-        /// <param name="cutOff">The model's answer ended at the output limit: arguments that are not valid JSON were cut off.</param>
-        private async Task<string> ExecuteToolAsync(ToolCall call, List<AgentTool> tools, bool cutOff = false)
+        /// <param name="truncation">The model's answer did not end normally: "length" (output limit) or
+        /// <see cref="OpenAiClient.Interrupted"/> (the connection broke off) – arguments that are not valid JSON were cut off.</param>
+        private async Task<string> ExecuteToolAsync(ToolCall call, List<AgentTool> tools, string truncation = null)
         {
             JObject args;
+            bool cutOff = truncation == "length", interrupted = truncation == OpenAiClient.Interrupted;
             try
             {
                 args = string.IsNullOrWhiteSpace(call.Arguments) ? new JObject() : JObject.Parse(call.Arguments);
@@ -1332,7 +1532,7 @@ namespace PlsqlDevAgent.Agent
                 // only the beginning of broken arguments is shown (they can hold a whole package)
                 var shown = call.Arguments ?? "";
                 if (shown.Length > 1500) shown = shown.Substring(0, 1500) + $"\n… ({shown.Length:N0} characters)";
-                _ui.ToolStart(call.Id, call.Name, cutOff ? L.T("cut off at the output limit") : "", shown);
+                _ui.ToolStart(call.Id, call.Name, cutOff ? L.T("cut off at the output limit") : interrupted ? L.T("the connection broke off") : "", shown);
                 string msg;
                 if (cutOff)
                 {
@@ -1340,12 +1540,24 @@ namespace PlsqlDevAgent.Agent
                     Log.Warn($"Tool call {call.Name} cut off at max_tokens ({call.Arguments?.Length ?? 0} chars of arguments)");
                     _ui.Notice(L.T("The model's answer reached the max tokens limit ({0}) in the middle of a tool call. The call was not executed; the model was asked to send smaller steps (Settings, Max tokens).", Config.MaxTokens));
                 }
+                else if (interrupted)
+                {
+                    msg = "Error: the connection to the model broke off while you were writing this tool call, so it was NOT executed. Send it again.";
+                    Log.Warn($"Tool call {call.Name} broken off with the connection ({call.Arguments?.Length ?? 0} chars of arguments)");
+                }
                 else msg = "Error: the tool arguments are not valid JSON (" + ex.Message + "). Send valid JSON.";
                 _ui.ToolEnd(call.Id, false, msg, null);
                 return msg;
             }
 
             var tool = tools.FirstOrDefault(t => t.Name == call.Name);
+            // why the change is needed (shown on the approval card); a parameter of the built-in tools that change something
+            string reason = null;
+            if (tool != null && ChangeReason.Applies(tool))
+            {
+                reason = ChangeReason.From(args);
+                args.Remove(ChangeReason.ParameterName);
+            }
             string summary = "";
             try { summary = tool?.Summarize(args) ?? ""; } catch { }
             // the editor tools work on the request's window, which need not be the active one: the tool line names it
@@ -1396,6 +1608,7 @@ namespace PlsqlDevAgent.Agent
             bool ok = true;
             // own context per call: calls may run in parallel (helper agents), each with its call id and UI metadata
             var callCtx = _ctx.ForCall(call.Id);
+            callCtx.ChangeReason = reason;
             var requestCt = callCtx.Cancellation;
             // the call's timeout: chosen by the model (timeout_seconds) or the setting; waiting for the user does not count
             int timeoutSeconds = ToolTimeouts.Applies(tool) ? ToolTimeouts.Seconds(args, Config, tool.Name) : 0;
@@ -1696,14 +1909,38 @@ namespace PlsqlDevAgent.Agent
             }
         }
 
+        /// <summary>
+        /// Before each model turn: above <see cref="AgentConfig.CompactAtPercent"/> of the context window the earlier requests
+        /// are summarized; if the current request alone is still too large (a long task), the earlier steps of the request
+        /// itself are summarized too – otherwise a long task would grow past the window, and a server that silently drops the
+        /// beginning of the conversation would drop the system prompt.
+        /// </summary>
         private async Task MaybeCompactAsync(CancellationToken ct)
         {
             if (Config.CompactAtPercent <= 0 || Config.ContextWindowTokens <= 0) return;
-            int estimate = EstimateTokens();
-            if (estimate < Config.ContextWindowTokens * Config.CompactAtPercent / 100) return;
+            int threshold = (int)((long)Config.ContextWindowTokens * Config.CompactAtPercent / 100);
+            if (EstimateTokens() < threshold) return;
             int keepFrom = LastUserIndex();
-            if (keepFrom < 2) return; // only the current request is large: old tool outputs get shortened instead
-            await CompactAsync(keepFrom, ct).ConfigureAwait(false);
+            if (keepFrom >= 2)
+            {
+                await CompactAsync(keepFrom, ct).ConfigureAwait(false);
+                if (EstimateTokens() < threshold) return;
+                keepFrom = LastUserIndex();
+            }
+            if (keepFrom >= 0) await CompactRequestAsync(keepFrom, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>Most characters of a transcript the model summarizes: half the context window (the summary must fit as well).</summary>
+        private int TranscriptLimit => (int)Math.Max(20000, Math.Min(int.MaxValue / 2, Config.ContextWindowTokens * 2.8 * 0.5));
+
+        /// <summary>A transcript cut to <see cref="TranscriptLimit"/>: its beginning and its end, the middle left out.</summary>
+        private string FitTranscript(string transcript)
+        {
+            int limit = TranscriptLimit;
+            if (transcript.Length <= limit) return transcript;
+            int head = limit / 3, tail = limit - head;
+            return transcript.Substring(0, head) + "\n\n[… " + (transcript.Length - head - tail) +
+                   " characters of the middle left out …]\n\n" + transcript.Substring(transcript.Length - tail);
         }
 
         /// <summary>Replaces messages [0, keepFrom) with an LLM written summary.</summary>
@@ -1712,7 +1949,7 @@ namespace PlsqlDevAgent.Agent
             int before = EstimateTokens();
             _ui.Notice(L.T("Compacting the conversation…"));
             Status(L.T("The model summarizes the earlier conversation"));
-            var transcript = RenderTranscript(_history.Take(keepFrom).Cast<JObject>().ToList());
+            var transcript = FitTranscript(RenderTranscript(_history.Take(keepFrom).Cast<JObject>().ToList()));
             var messages = new JArray
             {
                 new JObject
@@ -1729,11 +1966,12 @@ namespace PlsqlDevAgent.Agent
             };
             var cfg = Config.Clone();
             cfg.MaxTokens = Math.Min(Math.Max(cfg.MaxTokens, 1500), 4000);
-            var turn = await _client.StreamChatAsync(cfg, messages, null, null, ct).ConfigureAwait(false);
+            var turn = await _client.StreamChatAsync(cfg, messages, null, null, ct, onRetry: _ui.Notice).ConfigureAwait(false);
             var summary = (turn.Content ?? "").Trim();
             if (summary.Length == 0) throw new LlmException("Compaction failed: the model returned an empty summary.");
 
             var kept = _history.Skip(keepFrom).Select(m => m.DeepClone()).ToList();
+            _requestCompactedAt = -1; // the positions change
             _history.Clear();
             _history.Add(new JObject { ["role"] = "user", ["content"] = SummaryPrefix + "\n\n" + summary });
             _history.Add(new JObject { ["role"] = "assistant", ["content"] = "Understood. I have the context of our earlier conversation and will continue from there." });
@@ -1743,6 +1981,94 @@ namespace PlsqlDevAgent.Agent
             _ui.Compacted(summary, before, after);
             _ui.ContextUsage(after, Config.ContextWindowTokens, true);
         }
+
+        /// <summary>Steps (an answer of the model with its tool results) at the end of a request that stay when its earlier steps are compacted.</summary>
+        internal const int KeepRecentSteps = 2;
+
+        /// <summary>Fewest characters of earlier steps of a request that are worth summarizing (the summary itself has up to ~3,500).</summary>
+        internal const int MinCompactChars = 8000;
+
+        /// <summary>Line of the compacted-steps block that keeps the task list (read again by <see cref="RestoreTasksFromHistory"/>).</summary>
+        internal const string CompactedTasksLabel = "Task list at that point:";
+
+        /// <summary>Size of the conversation when the steps of the current request were last compacted (-1: not in this request).</summary>
+        private int _requestCompactedAt = -1;
+
+        /// <summary>
+        /// Summarizes the earlier steps of the current request – everything after its user message except the last
+        /// <see cref="KeepRecentSteps"/> steps – into a &lt;compacted_progress&gt; block at the end of that message (with the task
+        /// list). A later compaction merges the earlier summary into the new one. The request text itself stays, so Retry and
+        /// rewind still find it.
+        /// </summary>
+        private async Task CompactRequestAsync(int requestIndex, CancellationToken ct)
+        {
+            // not again right after the last one: if the request message and the recent steps alone are this large, another
+            // summary every step would only cost a model turn each time
+            if (_requestCompactedAt >= 0 && _history.Count - _requestCompactedAt < 6) return;
+            // the kept part starts with an answer of the model, so every tool result stays together with its call
+            int from = requestIndex + 1, tailStart = -1, steps = 0;
+            for (int i = _history.Count - 1; i >= from; i--)
+                if ((string)_history[i]["role"] == "assistant" && ++steps == KeepRecentSteps) { tailStart = i; break; }
+            if (tailStart < 0 || tailStart - from < 3) return; // too little to gain
+            // a summary has up to ~3,500 characters: steps smaller than about twice that are not worth one (seen with gemma4:12b
+            // and a tiny window: four small look-ups were "compacted" into a summary larger than they were)
+            if (CharCount(new JArray(_history.Skip(from).Take(tailStart - from))) < MinCompactChars) return;
+
+            int before = EstimateTokens();
+            _ui.Notice(L.T("Compacting the earlier steps of this request…"));
+            Status(L.T("The model summarizes the earlier steps of this request"));
+            var requestMessage = (JObject)_history[requestIndex];
+            var oldContent = (string)requestMessage["content"] ?? "";
+            var earlier = CompactedProgress.Match(oldContent);
+            var request = StripInjectedBlocks(oldContent);
+            if (request.Length > 6000) request = request.Substring(0, 6000) + " …";
+            var transcript = FitTranscript(RenderTranscript(_history.Skip(from).Take(tailStart - from).Cast<JObject>().ToList()));
+            var messages = new JArray
+            {
+                new JObject
+                {
+                    ["role"] = "system",
+                    ["content"] = "You summarize the progress of an AI coding agent that works inside PL/SQL Developer (Oracle) on the user's CURRENT " +
+                                  "request. The summary replaces the agent's earlier steps of this request, so the agent must be able to continue the work " +
+                                  "seamlessly. Include: what was established (exact object names, columns, line numbers, values, error messages), every " +
+                                  "change made (editor edits, compiled objects, executed statements, written files, backups) and whether it was verified, " +
+                                  "what failed and why, the user's decisions (answers to questions, rejected changes with their feedback, messages the user " +
+                                  "sent during the work) and what remains to be done. Keep exact identifiers; include code only when essential. Write in " +
+                                  "English, at most about 500 words.",
+                },
+                new JObject
+                {
+                    ["role"] = "user",
+                    ["content"] = "The user's request:\n" + request +
+                                  (earlier.Success ? "\n\nSummary of even earlier steps of this request (merge it into your summary):\n" + earlier.Groups["text"].Value.Trim() : "") +
+                                  "\n\nThe steps to summarize:\n\n" + transcript,
+                },
+            };
+            var cfg = Config.Clone();
+            cfg.MaxTokens = Math.Min(Math.Max(cfg.MaxTokens, 1500), 4000);
+            var turn = await _client.StreamChatAsync(cfg, messages, null, null, ct, onRetry: _ui.Notice).ConfigureAwait(false);
+            var summary = (turn.Content ?? "").Trim();
+            if (summary.Length == 0) { Log.Warn("Compacting the steps of the request failed: empty summary"); return; }
+
+            var block = "\n\n<compacted_progress>\n" + CompactedHeader + "\n" + summary +
+                        (_tasks.Count > 0 ? "\n" + CompactedTasksLabel + " " + _tasks.ToString(Formatting.None) : "") + "\n</compacted_progress>";
+            var newContent = (earlier.Success ? oldContent.Substring(0, earlier.Index) : oldContent.TrimEnd()) + block;
+            requestMessage["content"] = newContent;
+            for (int i = tailStart - 1; i >= from; i--) _history.RemoveAt(i);
+            // rewinding with "edit the message" finds the request by its content
+            foreach (var key in _checkpointMessages.Where(kv => kv.Value == oldContent).Select(kv => kv.Key).ToList()) _checkpointMessages[key] = newContent;
+            _requestCompactedAt = _history.Count;
+            int after = EstimateTokens();
+            Log.Info($"Compacted the steps of the current request: ~{before} -> ~{after} tokens ({tailStart - from} messages)");
+            _ui.Compacted(summary, before, after);
+            _ui.ContextUsage(after, Config.ContextWindowTokens, true);
+        }
+
+        private const string CompactedHeader = "[Your earlier steps of this request were compacted to save context. Progress so far:]";
+
+        /// <summary>The compacted-steps block at the end of a request's message.</summary>
+        private static readonly Regex CompactedProgress = new Regex(
+            @"\s*<compacted_progress>\s*(?:" + Regex.Escape(CompactedHeader) + @")?(?<text>[\s\S]*?)(?:\n" + Regex.Escape(CompactedTasksLabel) + @"[^\n]*)?\s*</compacted_progress>\s*$");
 
         private static string RenderTranscript(List<JObject> messages)
         {
@@ -1791,6 +2117,16 @@ namespace PlsqlDevAgent.Agent
                 for (int i = 0; i < _history.Count - protectedTail && total > target; i++)
                 {
                     var m = (JObject)_history[i];
+                    // the arguments of older calls too: a whole package written with set_editor_text / write_file / compile_plsql
+                    if (m["tool_calls"] is JArray calls)
+                    {
+                        long was = calls.ToString().Length;
+                        foreach (var c in calls.OfType<JObject>())
+                            if (c["function"] is JObject fn && (string)fn["arguments"] is string a && a.Length > 2000 && ShortenArguments(a) is string shorter)
+                                fn["arguments"] = shorter;
+                        total -= was - calls.ToString().Length;
+                        continue;
+                    }
                     if ((string)m["role"] != "tool") continue;
                     var content = (string)m["content"] ?? "";
                     if (content.Length <= 600) continue;
@@ -1806,14 +2142,36 @@ namespace PlsqlDevAgent.Agent
             return messages;
         }
 
+        /// <summary>
+        /// Tool call arguments with their long texts shortened (still valid JSON, so the server accepts the conversation);
+        /// null if they are no JSON object or nothing is long.
+        /// </summary>
+        internal static string ShortenArguments(string arguments)
+        {
+            JObject args;
+            try { args = JObject.Parse(arguments); }
+            catch (JsonException) { return null; }
+            bool changed = false;
+            foreach (var p in args.Properties().ToList())
+            {
+                if (p.Value.Type != JTokenType.String) continue;
+                var s = (string)p.Value;
+                if (s.Length <= 600) continue;
+                p.Value = s.Substring(0, 300) + $" … [{s.Length} characters, shortened to save context]";
+                changed = true;
+            }
+            return changed ? args.ToString(Formatting.None) : null;
+        }
+
         private int LastUserIndex()
         {
             for (int i = _history.Count - 1; i >= 0; i--)
             {
                 if ((string)_history[i]["role"] != "user") continue;
                 var c = (string)_history[i]["content"] ?? "";
-                // self-prompts are not user requests, and messages queued during a request belong to that request
-                if (c.StartsWith(AutoContinuePrefix) || c.StartsWith(QueuedPrefix)) continue;
+                // self-prompts and notes of the plug-in (a tool call to repeat, a mode switch) are not user requests, and
+                // messages queued during a request belong to that request
+                if (c.StartsWith(AutoContinuePrefix) || c.StartsWith(QueuedPrefix) || c.StartsWith(NotePrefix)) continue;
                 return c.StartsWith(SummaryPrefix) ? -1 : i;
             }
             return -1;
@@ -1823,6 +2181,7 @@ namespace PlsqlDevAgent.Agent
         private static string StripInjectedBlocks(string content)
         {
             var s = Regex.Replace(content ?? "", @"^<ide_context>[\s\S]*?</ide_context>\s*", "");
+            s = CompactedProgress.Replace(s, "");
             s = Regex.Replace(s, @"\s*<attachments>[\s\S]*</attachments>\s*$", "");
             return s;
         }

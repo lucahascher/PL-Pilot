@@ -124,7 +124,7 @@ namespace PlsqlDevAgent.Agent.Tools
                     return $"Not executed: {blocked}. measure_sql would run the INSERT/UPDATE/DELETE/MERGE (and roll it back). Use explain_plan for the estimated plan.";
                 var approval = await ctx.ApproveAsync(new ApprovalRequest
                 {
-                    Category = sensitive != null ? "sql-destructive" : "sql",
+                    Category = sensitive != null ? "sql-destructive" : "sql:measure",
                     Title = L.T("Measure in database ({0}), changes are rolled back", ctx.Ide.GetContext().ConnectionLabel),
                     Detail = string.Join("\n/\n", statements),
                     Warning = (sensitive != null ? sensitive + " " : "") +
