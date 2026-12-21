@@ -200,7 +200,7 @@ namespace PlsqlDevAgent.Harness
                     if (!string.IsNullOrEmpty(only))
                         await (Task)GetType().GetMethod(only, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(this, null);
                     else if (PlsqlDevAgent.Util.L.German) await GermanChecks();
-                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); await Release0100Checks(); await Release0110Checks(); await Release0120Checks(); await Release0140Checks(); }
+                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); await Release0100Checks(); await Release0110Checks(); await Release0120Checks(); await Release0140Checks(); await InputAndWheelChecks(); }
                 }
 
                 var transcript = await chat.ExecuteScriptAsync("document.getElementById('messages').innerText");
@@ -209,7 +209,7 @@ namespace PlsqlDevAgent.Harness
                 if (Plugin.Instance != null && _offscreen) { log.WriteLine("offscreen: no screenshots"); throw new OperationCanceledException("done"); }
 
                 // expand tool details for the screenshot
-                await chat.ExecuteScriptAsync("document.querySelectorAll('details.tool')[1] && (document.querySelectorAll('details.tool')[1].open = true); document.getElementById('messages').scrollTop = 0;");
+                await chat.ExecuteScriptAsync("document.querySelectorAll('details.tool')[1] && (document.querySelectorAll('details.tool')[1].open = true); stick = false; document.getElementById('messages').scrollTop = 0;");
                 await Task.Delay(500);
                 await ScreenshotAsync(chat, Path.Combine(_autoTestDir, "chat-top.png"));
                 await chat.ExecuteScriptAsync("const m = document.getElementById('messages'); m.scrollTop = m.scrollHeight;");
@@ -2846,7 +2846,7 @@ namespace PlsqlDevAgent.Harness
             await SendAndWait("/compact");
             Check("/compact summarizes", (await Js("document.getElementById('messages').innerText")).Contains("Conversation compacted"));
 
-            await Js("document.querySelectorAll('details.tool')[1].open = true; document.querySelectorAll('.code-bar').forEach(b => b.style.opacity = 1); document.getElementById('messages').scrollTop = 0;");
+            await Js("document.querySelectorAll('details.tool')[1].open = true; document.querySelectorAll('.code-bar').forEach(b => b.style.opacity = 1); stick = false; document.getElementById('messages').scrollTop = 0;");
             await Task.Delay(600);
             await ScreenshotAsync(_chat, Path.Combine(_autoTestDir, "features-top.png"));
             await Js("const m = document.getElementById('messages'); m.scrollTop = m.scrollHeight;");
@@ -3082,6 +3082,56 @@ namespace PlsqlDevAgent.Harness
         private const string DistanceJs = "(m => String(Math.max(0, Math.round(m.scrollHeight - m.scrollTop - m.clientHeight))))(document.getElementById('messages'))";
 
         /// <summary>
+        /// Turns the mouse wheel over the middle of the chat, as the user does: DevTools input, not a scrollTop set from
+        /// script (the page ignores scroll changes it did not get user input for, since 0.15.0). Negative = up.
+        /// </summary>
+        private async Task WheelChatAsync(int deltaY, int steps = 1)
+        {
+            var y = double.Parse(await Js("(m => String(m.getBoundingClientRect().top + m.clientHeight / 2))(document.getElementById('messages'))"), System.Globalization.CultureInfo.InvariantCulture);
+            await WheelAtAsync(60, y, deltaY, steps);
+        }
+
+        /// <summary>Real mouse wheel input at a point of the page (CSS pixels). Negative = up.</summary>
+        private async Task WheelAtAsync(double x, double y, int deltaY, int steps = 1)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var scale = await InputScaleAsync();
+            var json = "{\"type\":\"mouseWheel\",\"x\":" + (x * scale).ToString(inv) + ",\"y\":" + (y * scale).ToString(inv) + ",\"deltaX\":0,\"deltaY\":" + deltaY + "}";
+            for (int i = 0; i < steps; i++) { await _chat.DevToolsAsync("Input.dispatchMouseEvent", json); await Task.Delay(200); }
+        }
+
+        private double _inputScale;
+
+        /// <summary>
+        /// DevTools input coordinates per CSS pixel of the page, measured once: a mouse move at (200, 200) and where the
+        /// page saw it (depends on the page zoom and the Windows scaling, so it is not simply devicePixelRatio).
+        /// </summary>
+        private async Task<double> InputScaleAsync()
+        {
+            if (_inputScale > 0) return _inputScale;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            await Js("window.__mm = null; window.addEventListener('mousemove', e => window.__mm = e.clientX, { once: true });");
+            await _chat.DevToolsAsync("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":200,\"y\":200}");
+            await Task.Delay(100);
+            var seen = await Js("String(window.__mm)");
+            _inputScale = double.TryParse(seen, System.Globalization.NumberStyles.Float, inv, out var cx) && cx > 0 ? 200 / cx : 1;
+            _log.WriteLine($"DevTools input scale:{_inputScale:0.###} (a move at x 200 arrived at {seen}, devicePixelRatio {await Js("String(devicePixelRatio)")})");
+            return _inputScale;
+        }
+
+        /// <summary>A real left click at a point of the page (CSS pixels): whatever lies on top there gets it.</summary>
+        private async Task ClickAtAsync(double x, double y)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var scale = await InputScaleAsync();
+            var at = "\"x\":" + (x * scale).ToString(inv) + ",\"y\":" + (y * scale).ToString(inv);
+            await _chat.DevToolsAsync("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\"," + at + "}");
+            await _chat.DevToolsAsync("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\"," + at + ",\"button\":\"left\",\"clickCount\":1}");
+            await _chat.DevToolsAsync("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\"," + at + ",\"button\":\"left\",\"clickCount\":1}");
+            await Task.Delay(300);
+        }
+
+        /// <summary>
         /// Follow mode, driven directly through the page's event handler: things that grow without scrolling themselves
         /// (task list above the input, helper steps, a growing input box) must not make the chat lose the end.
         /// </summary>
@@ -3119,12 +3169,146 @@ namespace PlsqlDevAgent.Harness
             // a small scroll up (one wheel step of smooth scrolling) while output arrives must stop following
             await Js("(() => { const m = document.getElementById('messages'); m.scrollTop = m.scrollHeight; })()");
             await Task.Delay(200);
-            await Js("document.getElementById('messages').scrollTop -= 30");
+            await WheelChatAsync(-30);
             await Task.Delay(200);
             await Js("onHost({ type: 'notice', text: 'output after a small scroll up' })");
             await Task.Delay(300);
             d = await Js(DistanceJs);
             Check($"a small scroll up is respected, the next output does not pull the view down ({d} px)", Px(d) >= 30);
+
+            // 0.15.0: the browser moving the view by itself is no scroll of the user. Something above the visible part
+            // gets shorter (a card, a tool line – with the 110 % zoom a few pixels were enough) while new content is
+            // already below it: scroll anchoring moves the view up, which ended following for good (until the chat
+            // was opened again) – the chat stopped at some height while new lines kept coming.
+            await Js("document.getElementById('btnNew').click()");
+            await Task.Delay(600);
+            await Js("addUser('anchor test', 'agent'); for (let i = 0; i < 40; i++) onHost({ type: 'notice', text: 'anchor filler ' + i }); " +
+                     "document.querySelector('#messages .notice').style.paddingBottom = '200px';");
+            await Js("(() => { const m = document.getElementById('messages'); m.scrollTop = m.scrollHeight; })()");
+            await Task.Delay(300);
+            await Js("(() => { const m = document.getElementById('messages'), below = document.createElement('div'); below.style.height = '120px'; m.appendChild(below); " +
+                     "document.querySelector('#messages .notice').style.paddingBottom = '0'; })()");
+            await Task.Delay(300);
+            await Js("onHost({ type: 'notice', text: 'output after the view moved by itself' })");
+            await Task.Delay(300);
+            d = await Js(DistanceJs);
+            Check($"the view moved by the browser (scroll anchoring) does not end following ({d} px from the end)", Px(d) <= 8);
+
+            // Home / ↑ typed into a text field of a card (approval feedback, other answer) are no scrolling either
+            await Js("(() => { const f = document.createElement('input'); f.id = 'keyTestField'; document.getElementById('messages').appendChild(f); f.focus(); " +
+                     "['Home', 'ArrowUp'].forEach(key => f.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))); })()");
+            await Js("onHost({ type: 'notice', text: 'output after keys in a text field' }); document.getElementById('keyTestField').remove();");
+            await Task.Delay(300);
+            d = await Js(DistanceJs);
+            Check($"Home and ↑ in a card's text field do not end following ({d} px from the end)", Px(d) <= 8);
+        }
+
+        /// <summary>
+        /// 0.15.0: the input box shows no scrollbar while it is empty – whatever hint it shows (idle, while the agent works,
+        /// Plan mode) and however narrow the window – and grows with the text up to 40 % of the window, only then
+        /// scrolling. Real mouse wheel input (DevTools Input.dispatchMouseEvent, not a scrollTop set from script) scrolls
+        /// the chat up, stops following the output, and back down resumes it.
+        /// </summary>
+        private async Task InputAndWheelChecks()
+        {
+            var size = _chat.Size;
+            const string input = "document.getElementById('input')";
+            // a vertical scrollbar takes width from the box: offsetWidth - clientWidth > 0
+            const string inputJs = "(i => JSON.stringify({ h: i.clientHeight, bar: i.offsetWidth - i.clientWidth, over: getComputedStyle(i).overflowY }))(" + input + ")";
+            try
+            {
+                _chat.Size = new Size(380, 700); // narrow: every hint wraps at least once
+                await Task.Delay(600);
+                await Js("document.getElementById('btnNew').click()");
+                await Task.Delay(600);
+                var hints = new[] { "busy = false; mode = 'agent'", "busy = true; mode = 'agent'", "busy = false; mode = 'plan'" };
+                foreach (var h in hints)
+                {
+                    await Js(h + "; updatePlaceholder(); " + input + ".value = ''; autosize();");
+                    await Task.Delay(200);
+                    var s = Newtonsoft.Json.Linq.JObject.Parse(await Js(inputJs));
+                    Check($"empty input box, hint \"{await Js(input + ".placeholder")}\": one line, no scrollbar ({s.ToString(Formatting.None)})", (int)s["h"] <= 24 && (int)s["bar"] == 0);
+                    if (h.StartsWith("busy = true")) await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "input-hint-narrow.png")); // the hint ends with "…"
+                }
+                await Js("busy = false; mode = 'agent'; updatePlaceholder()");
+                // a window that gets narrower while the box is empty: still no scrollbar
+                _chat.Size = new Size(300, 700);
+                await Task.Delay(600);
+                var narrow = Newtonsoft.Json.Linq.JObject.Parse(await Js(inputJs));
+                Check($"empty input box after the window got narrower: no scrollbar ({narrow.ToString(Formatting.None)})", (int)narrow["h"] <= 24 && (int)narrow["bar"] == 0);
+                _chat.Size = new Size(380, 700);
+                await Task.Delay(600);
+
+                await Js(input + ".value = 'three\\nlines\\nof text'; " + input + ".dispatchEvent(new Event('input'));");
+                await Task.Delay(200);
+                var three = Newtonsoft.Json.Linq.JObject.Parse(await Js(inputJs));
+                Check($"three lines of text: the box grows, no scrollbar ({three.ToString(Formatting.None)})", (int)three["h"] >= 50 && (int)three["bar"] == 0);
+                await Js(input + ".value = Array.from({ length: 60 }, (_, i) => 'line ' + i).join('\\n'); " + input + ".dispatchEvent(new Event('input'));");
+                await Task.Delay(200);
+                var tall = Newtonsoft.Json.Linq.JObject.Parse(await Js(inputJs));
+                var limit = double.Parse(await Js("String(window.innerHeight * 0.4)"), System.Globalization.CultureInfo.InvariantCulture);
+                Check($"60 lines of text: the box stops at 40 % of the window and scrolls ({tall.ToString(Formatting.None)}, limit {limit:0})", (int)tall["h"] <= limit + 1 && (int)tall["bar"] > 0);
+                await Js(input + ".value = ''; " + input + ".dispatchEvent(new Event('input'));");
+                await Task.Delay(200);
+                var empty = Newtonsoft.Json.Linq.JObject.Parse(await Js(inputJs));
+                Check($"emptied again: one line, no scrollbar ({empty.ToString(Formatting.None)})", (int)empty["h"] <= 24 && (int)empty["bar"] == 0);
+
+                // the chat scrolls with real wheel input
+                _chat.Size = new Size(520, 700);
+                await Task.Delay(600);
+                await Js("addUser('wheel test', 'agent'); for (let i = 0; i < 60; i++) onHost({ type: 'notice', text: 'wheel filler ' + i });");
+                await Task.Delay(400);
+                string Top() => "String(Math.round(document.getElementById('messages').scrollTop))";
+                int before = Px(await Js(Top()));
+                await WheelChatAsync(-200, 3);
+                int up = Px(await Js(Top()));
+                await Js("onHost({ type: 'notice', text: 'output after the wheel' })");
+                await Task.Delay(300);
+                int afterOutput = Px(await Js(Top()));
+                Check($"the mouse wheel scrolls the chat up ({before} → {up} px) and new output leaves it there ({afterOutput} px)", up < before - 300 && Math.Abs(afterOutput - up) <= 2);
+                await WheelChatAsync(300, 8);
+                await Js("onHost({ type: 'notice', text: 'output after wheeling back down' })");
+                await Task.Delay(300);
+                var dist = await Js(DistanceJs);
+                Check($"wheeling back down to the end follows the output again (distance {dist} px)", Px(dist) <= 8);
+
+                // 0.15.0: the arrow in the middle above the input box jumps back to the end
+                const string arrowJs = "(b => { const r = b.getBoundingClientRect(), m = document.getElementById('messages').getBoundingClientRect(), " +
+                    "i = document.querySelector('.inputbox').getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; " +
+                    "return JSON.stringify({ show: b.classList.contains('show'), vis: getComputedStyle(b).visibility, off: Math.round(x - (m.left + m.width / 2)), " +
+                    "gap: Math.round(i.top - r.bottom), x, y, hit: document.elementFromPoint(x, y)?.closest('#btnEnd') != null }); })(document.getElementById('btnEnd'))";
+                await Task.Delay(300);
+                var arrow = Newtonsoft.Json.Linq.JObject.Parse(await Js(arrowJs));
+                Check($"at the end of the chat no arrow to the end shows ({arrow.ToString(Formatting.None)})", !(bool)arrow["show"] && (string)arrow["vis"] == "hidden");
+                await Js(input + ".focus()");
+                await WheelChatAsync(-200, 3);
+                await Task.Delay(300);
+                arrow = Newtonsoft.Json.Linq.JObject.Parse(await Js(arrowJs));
+                Check($"scrolled up: the arrow shows in the middle above the input box and is clickable ({arrow.ToString(Formatting.None)})",
+                    (bool)arrow["show"] && (string)arrow["vis"] == "visible" && Math.Abs((int)arrow["off"]) <= 2 && (int)arrow["gap"] >= 0 && (bool)arrow["hit"]);
+                await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "scroll-to-end-arrow.png"));
+                // the wheel over the arrow still scrolls the chat (the arrow lies on top of it)
+                int belowArrow = Px(await Js(Top()));
+                await WheelAtAsync((double)arrow["x"], (double)arrow["y"], -200);
+                int overArrow = Px(await Js(Top()));
+                Check($"the wheel over the arrow scrolls the chat ({belowArrow} → {overArrow} px)", overArrow < belowArrow - 50);
+                await ClickAtAsync((double)arrow["x"], (double)arrow["y"]);
+                dist = await Js(DistanceJs);
+                arrow = Newtonsoft.Json.Linq.JObject.Parse(await Js(arrowJs));
+                var focus = await Js("document.activeElement && document.activeElement.id");
+                Check($"a click on the arrow jumps to the end, hides the arrow and leaves the focus in the input box (distance {dist} px, {arrow.ToString(Formatting.None)}, focus {focus})",
+                    Px(dist) <= 8 && !(bool)arrow["show"] && focus == "input");
+                await Js("onHost({ type: 'notice', text: 'output after the arrow' })");
+                await Task.Delay(300);
+                dist = await Js(DistanceJs);
+                Check($"after the arrow the chat follows the output again (distance {dist} px)", Px(dist) <= 8);
+            }
+            finally
+            {
+                await Js("busy = false; mode = 'agent'; updatePlaceholder(); " + input + ".value = ''; autosize();");
+                _chat.Size = size;
+                await Task.Delay(400);
+            }
         }
 
         /// <summary>Set by --screenshots: folder for the README images.</summary>
@@ -3144,7 +3328,7 @@ namespace PlsqlDevAgent.Harness
                 MockIde.DatabaseSource = Editor.Text;
                 await SendAndWait("list_emps is slow, please fix it and compile the package.");
                 MockIde.DatabaseSource = null;
-                await Js("document.getElementById('messages').scrollTop = 0");
+                await Js("stick = false; document.getElementById('messages').scrollTop = 0");
                 await Task.Delay(400);
                 await _chat.CapturePageAsync(Path.Combine(ScreenshotDir, "chat.png"));
                 await Js("onHost({ type: 'theme', dark: true }); const m = document.getElementById('messages'); m.scrollTop = m.scrollHeight;");
@@ -3645,6 +3829,8 @@ namespace PlsqlDevAgent.Harness
             int SchemaQueries() { lock (_ide.ExecutedSql) return _ide.ExecutedSql.Count(s => s.Contains("CURRENT_SCHEMA")); }
             int schemaQueries = SchemaQueries();
             var sw = System.Diagnostics.Stopwatch.StartNew();
+            // earlier lines, so the chat can be scrolled up while the request streams
+            await Js("for (let i = 0; i < 30; i++) onHost({ type: 'notice', text: 'earlier line ' + i });");
             await Js("document.getElementById('input').value = 'PARALLEL research three things'; submit();");
             for (int i = 0; i < 300 && !(await Js("document.getElementById('messages').innerText")).Contains("Parallel reports"); i++) await Task.Delay(100);
             var helpers = sw.Elapsed.TotalSeconds;
@@ -3654,14 +3840,20 @@ namespace PlsqlDevAgent.Harness
             Check("each helper shows its steps under its own call", await Js("document.querySelectorAll('.substeps').length") == "3");
             Check("LLM requests do not wait for '100 Continue'", MockLlmServer.ExpectContinueRequests == 0);
 
-            // the answer is still streaming: the user scrolls up -> the view stays there
-            await Js("document.getElementById('messages').scrollTop = 0");
-            await Task.Delay(1000);
-            var top = int.Parse(await Js("Math.round(document.getElementById('messages').scrollTop)"));
+            // the answer is still streaming: the user scrolls up -> the view stays there (the browser may still shift it
+            // a little to keep the visible lines in place when something above them changes – no following though)
+            const string topJs = "String(Math.round(document.getElementById('messages').scrollTop))";
+            int startTop = Px(await Js(topJs));
+            await WheelChatAsync(-20000);
+            int scrolledTo = Px(await Js(topJs));
+            await Task.Delay(700);
+            int top = Px(await Js(topJs));
+            var away = Px(await Js(DistanceJs));
             Check("still streaming during the scroll test", _chat.IsBusy);
-            Check($"view stays where the user scrolled to while output streams (scrollTop {top})", top < 20);
+            Check($"view stays where the user scrolled to while output streams (scrollTop {startTop} → {scrolledTo} → {top}, {away} px from the end)",
+                scrolledTo < startTop - 300 && top < scrolledTo + 200 && away > 300);
             // back to the end -> follows again
-            await Js("const m = document.getElementById('messages'); m.scrollTop = m.scrollHeight;");
+            await WheelChatAsync(5000, 3);
             for (int i = 0; i < 200 && _chat.IsBusy; i++) await Task.Delay(100);
             await Task.Delay(1000);
             var dist = await Js(DistanceJs);

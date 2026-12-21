@@ -2075,6 +2075,10 @@ namespace PlsqlDevAgent.UI
         public Task<string> ExecuteScriptAsync(string script) =>
             _web.CoreWebView2 == null ? Task.FromResult<string>(null) : _web.CoreWebView2.ExecuteScriptAsync(script);
 
+        /// <summary>Test hook for the harness: a DevTools protocol call, e.g. real mouse wheel input (Input.dispatchMouseEvent).</summary>
+        public Task<string> DevToolsAsync(string method, string json) =>
+            _web.CoreWebView2 == null ? Task.FromResult<string>(null) : _web.CoreWebView2.CallDevToolsProtocolMethodAsync(method, json);
+
         public bool IsChatReady => _ready;
 
         /// <summary>Test hook for the harness: PNG of the chat page as WebView2 renders it (works for an off-screen window).</summary>

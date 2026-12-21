@@ -1,5 +1,36 @@
 # PL/Pilot – Release Notes
 
+## 0.15.0 – 2026-12-21
+
+### New
+
+- **An arrow back to the end of the chat.** While you have scrolled up, a round arrow shows in the middle above the
+  input box; a click jumps to the end and the chat follows new output again. It disappears at the end of the chat,
+  and the focus stays where it was (e.g. in the input box).
+
+### Fixed
+
+- **The chat stopped following new output.** At some point during a request the chat stayed at one height while new
+  lines kept coming in below, and it did not follow again until the chat was opened again. The browser moves the view
+  by itself – it keeps the visible lines in place when something above them gets shorter (a tool line, a card) and
+  pulls the view up when the end gets shorter – and the chat took such a move for the user scrolling up. With the
+  110 % zoom of 0.13.0 a change of 2–3 pixels was enough. Now only the user's own scrolling (mouse wheel, keys,
+  dragging the scrollbar, a finger) stops following; a move of the browser's own goes back to the end. Home or ↑
+  typed into a text field of a card (the feedback of an approval, another answer to a question) also stopped it –
+  they move the cursor in that field now and nothing else.
+- **The empty input box showed a scrollbar.** Its hint ("Ask PL/Pilot – / for commands and skills, …", and the longer
+  ones while the agent works and in Plan mode) wrapped into a second line in a narrow window or with the larger zoom,
+  and the one-line box got a scrollbar for it. The empty box now stays one line high without a scrollbar and shows the
+  hint's first line; with text it grows up to 40 % of the window as before and only then scrolls. It also adjusts
+  when the window is resized.
+
+### Tested
+
+- Harness: new checks with real mouse wheel input (DevTools input events instead of setting the scroll position from
+  script, which the page now ignores like any scroll the user did not make), the view moved by scroll anchoring, keys
+  in a card's text field, the input box with every hint in a narrow window, and the arrow to the end (shown only when
+  scrolled up, centered above the input box, a real click jumps to the end and following resumes).
+
 ## 0.14.0 – 2026-12-19
 
 A review of PL/Pilot against Claude Code, aimed at long tasks that run on their own and at keeping the developer in the

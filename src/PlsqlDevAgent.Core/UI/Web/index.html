@@ -207,10 +207,21 @@ details.compacted .content { color: var(--fg); margin: 6px 0 0 20px; font-size: 
 
 /* ---- input ---- */
 footer { padding: 6px 16px 12px; position: relative; flex: none; }
+/* the arrow back to the end of the chat, in the middle above the input box: shown while the user has scrolled up
+   (follow mode off); below the suggest widget (#popup, z-index 5) */
+#btnEnd { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); z-index: 4; width: 30px; height: 30px; padding: 0;
+  border-radius: 50%; justify-content: center; background: var(--widget); color: var(--fg); border: 1px solid var(--widget-border);
+  box-shadow: 0 1px 6px var(--shadow); visibility: hidden; opacity: 0; transition: opacity .15s, visibility .15s; }
+#btnEnd.show { visibility: visible; opacity: 1; }
+#btnEnd:hover { background: var(--list-hover); }
 .inputbox { background: var(--input); border: 1px solid var(--input-border); border-radius: 6px; padding: 6px 6px 4px 10px; }
 .inputbox:focus-within { border-color: var(--focus); }
-#input { width: 100%; resize: none; min-height: 22px; max-height: 40vh; display: block; border: none; background: transparent; padding: 2px 0; outline: none; line-height: 1.4; }
+#input { width: 100%; resize: none; min-height: 22px; max-height: 40vh; display: block; border: none; background: transparent; padding: 2px 0; outline: none; line-height: 1.4; overflow-y: hidden; }
 #input:focus { outline: none; }
+/* a scrollbar only when the text is taller than the box may grow (autosize). A hint that wraps (narrow window, 110 %
+   zoom, the longer hints while the agent works) used to overflow the one-line box and showed a scrollbar in the empty
+   box; now only its first line shows (Chromium draws no "…" for a textarea's placeholder) */
+#input.scroll { overflow-y: auto; }
 .inputbar { display: flex; align-items: center; gap: 2px; margin-top: 4px; }
 .inputbar .spacer { flex: 1; }
 .inputbar button.icon { color: var(--desc); }
@@ -497,6 +508,7 @@ details.s-adv .adv-count { color: var(--desc); }
 <div id="messages"></div>
 
 <footer>
+  <button id="btnEnd" title="Scroll to the end"></button>
   <div id="popup"></div>
   <div id="txn" class="txn"></div>
   <div id="tasks" class="tasks open"></div>
@@ -758,6 +770,7 @@ let busy = false, replaying = false, needHead = true;
 let lang = 'en';
 const DE = {
   // header, input, history
+  'Scroll to the end': 'Zum Ende scrollen',
   'New chat': 'Neuer Chat', 'Show chats…': 'Chats anzeigen…', 'Settings': 'Einstellungen', 'Close (Esc)': 'Schließen (Esc)',
   'Agent: works on the task and makes changes (with your approval). Plan: only investigates and proposes a plan.':
     'Agent: bearbeitet die Aufgabe und nimmt Änderungen vor (mit Ihrer Zustimmung). Plan: untersucht nur und schlägt einen Plan vor.',
@@ -1205,6 +1218,7 @@ const ICON_PATHS = {
   compass: '<circle cx="8" cy="8" r="6"/><path d="M10.6 5.4L9.1 9.1 5.4 10.6 6.9 6.9z" fill="currentColor" stroke-width="1"/>',
   plan: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>',
   chevdown: '<path d="M4.5 6.5L8 10l3.5-3.5"/>',
+  arrowdown: '<path d="M8 2.5v11M3.5 9L8 13.5 12.5 9"/>',
   play: '<path d="M5 3.5v9l7-4.5-7-4.5z"/>',
   rewind: '<path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.8"/><path d="M2.6 2.2v3h3"/><path d="M8 5.2V8l2 1.3"/>',
   eye: '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
@@ -1228,26 +1242,63 @@ function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.
 // Follow mode: new output keeps the chat scrolled to the end until the user scrolls up; scrolling back down to the
 // end turns it on again. (Measuring "near the bottom?" before every change lost the end as soon as something grew
 // without scrolling, e.g. the task list above the input box, and the view then stayed stuck at that position.)
-let stick = true, lastScrollTop = 0;
+// Only the user's own scrolling ends it: the wheel, the keys, a finger, dragging the scrollbar. The browser also moves
+// the view by itself – it keeps the visible lines in place when something above them gets shorter (scroll anchoring)
+// and pulls the view up when the end gets shorter. Taken for the user scrolling up, that ended following for good
+// while the chat was open: the chat stopped at some height while new lines kept coming (with the 110 % zoom a tool
+// line or card that got 2–3 px shorter was enough). Now such a move while following goes back to the end.
+let stick = true, lastScrollTop = 0, pointerDown = false, upInputAt = 0;
 function distanceToEnd() { return messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight; }
-function toBottom() { messagesEl.scrollTop = messagesEl.scrollHeight; lastScrollTop = messagesEl.scrollTop; }
+function toBottom() { messagesEl.scrollTop = messagesEl.scrollHeight; lastScrollTop = messagesEl.scrollTop; showEndButton(); }
 function follow() { if (stick || replaying) toBottom(); }
+// the arrow above the input box jumps back to the end and follows again; it shows while the user has scrolled up
+const endBtn = $('btnEnd');
+endBtn.innerHTML = icon('arrowdown');
+function showEndButton() { endBtn.classList.toggle('show', !stick && distanceToEnd() > 8); }
+endBtn.addEventListener('mousedown', e => e.preventDefault()); // the focus stays where it is (e.g. in the input box)
+endBtn.addEventListener('click', () => { stick = true; toBottom(); });
+// the wheel over the arrow scrolls the chat (the arrow lies on top of it)
+endBtn.addEventListener('wheel', e => { if (e.deltaY < 0) upInputAt = Date.now(); messagesEl.scrollTop += e.deltaY; }, { passive: true });
+// the scrollbar (and selecting text past the top edge) scrolls while the mouse button is down
+messagesEl.addEventListener('pointerdown', () => pointerDown = true);
+['pointerup', 'pointercancel', 'blur'].forEach(ev => window.addEventListener(ev, () => pointerDown = false));
+// the user asked to go up: wheel, key, finger. A box inside the chat may take it first (tool output, helper steps)
+// and pass the rest on to the chat, and a smooth scroll goes on for a moment after its last wheel step.
+const userScrollsUp = () => pointerDown || Date.now() - upInputAt < 1000;
 messagesEl.addEventListener('scroll', () => {
   const top = messagesEl.scrollTop;
-  if (distanceToEnd() <= 8) stick = true;              // at the end again
-  else if (top < lastScrollTop - 2) stick = false;     // the user scrolled up
+  if (distanceToEnd() <= 8) stick = true;                              // at the end again
+  else if (top < lastScrollTop - 2 && userScrollsUp()) stick = false;  // the user scrolled up
+  else if (stick && !pointerDown) { toBottom(); return; }              // moved by the browser, not by the user
   lastScrollTop = top;
+  showEndButton();
 });
+// a finger moving down scrolls the chat up
+let touchY = null;
+messagesEl.addEventListener('touchstart', e => { touchY = e.touches[0].clientY; }, { passive: true });
+messagesEl.addEventListener('touchmove', e => {
+  if (touchY == null || e.touches[0].clientY <= touchY + 2) return;
+  upInputAt = Date.now();
+  if (!innerScrollsUp(e.target)) stick = false;
+}, { passive: true });
 // react at once, before a smooth wheel scroll has moved far (otherwise the next output pulls the view back down)
 function innerScrollsUp(t) { // the wheel scrolls a box inside the chat (tool output, code), not the chat itself
   for (let n = t instanceof Element ? t : null; n && n !== messagesEl; n = n.parentElement)
     if (n.scrollTop > 0 && n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) return true;
   return false;
 }
-messagesEl.addEventListener('wheel', e => { if (e.deltaY < 0 && messagesEl.scrollTop > 0 && !innerScrollsUp(e.target)) stick = false; }, { passive: true });
-messagesEl.addEventListener('keydown', e => { if (['PageUp', 'Home', 'ArrowUp'].includes(e.key)) stick = false; });
+messagesEl.addEventListener('wheel', e => {
+  if (e.deltaY >= 0) return;
+  upInputAt = Date.now();
+  if (messagesEl.scrollTop > 0 && !innerScrollsUp(e.target)) stick = false;
+}, { passive: true });
+messagesEl.addEventListener('keydown', e => {
+  // Home and ↑ in a card's text field (feedback, other answer) move the cursor there, not the chat
+  if (e.target instanceof Element && e.target.matches('input, textarea, select')) return;
+  if (['PageUp', 'Home', 'ArrowUp'].includes(e.key)) { upInputAt = Date.now(); stick = false; }
+});
 // the visible height changes when the task list, the input box or the window changes size
-if (window.ResizeObserver) new ResizeObserver(() => follow()).observe(messagesEl);
+if (window.ResizeObserver) new ResizeObserver(() => { follow(); showEndButton(); }).observe(messagesEl);
 function append(node) { clearEmpty(); removeEndbar(); messagesEl.appendChild(node); follow(); return node; }
 function fmtTokens(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1) + 'k' : String(n); }
 function head(kind, mode) {
@@ -2105,8 +2156,13 @@ function kindIcon(item) {
   return icon('braces');
 }
 function autosize() {
+  // empty: one line (the hint does not count – its height changed with every hint and window width); with text: as
+  // high as the text up to 40 % of the window, then it scrolls
+  const max = window.innerHeight * 0.4;
   inputEl.style.height = 'auto';
-  inputEl.style.height = Math.min(inputEl.scrollHeight, window.innerHeight * 0.4) + 'px';
+  const h = inputEl.value ? inputEl.scrollHeight : 0;
+  if (h) inputEl.style.height = Math.min(h, max) + 'px';
+  inputEl.classList.toggle('scroll', h > max + 1);
   if (!busy) $('btnSend').className = inputEl.value.trim() ? 'ready' : '';
   $('btnQueue').classList.toggle('show', busy && !!inputEl.value.trim()); // while the agent works the send button is Stop
 }
@@ -2170,6 +2226,7 @@ $('btnSlash').onclick = () => typeTrigger('/');
 // the buttons must not take the focus from the input box: its blur would close the list they open
 ['btnAt', 'btnSlash'].forEach(id => $(id).addEventListener('mousedown', e => e.preventDefault()));
 inputEl.addEventListener('input', () => { autosize(); updatePopup(); });
+window.addEventListener('resize', autosize); // the text wraps differently and the 40 % limit changes
 inputEl.addEventListener('click', updatePopup);
 // closed a moment after the input box lost the focus (a click into the list still counts) – unless it has it back
 inputEl.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inputEl) closePopup(); }, 150));

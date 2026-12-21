@@ -543,7 +543,7 @@ hashes, licenses) and the parts of Windows it runs on (.NET Framework 4.8 with i
 
 ```powershell
 curl.exe -X POST "https://dtrack.example/api/v1/bom" -H "X-Api-Key: $env:DT_API_KEY" `
-  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.14.0" -F "bom=@dist\PLPilot.cdx.json"
+  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.15.0" -F "bom=@dist\PLPilot.cdx.json"
 ```
 
 ### Testing
