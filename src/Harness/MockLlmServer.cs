@@ -26,6 +26,9 @@ namespace PlsqlDevAgent.Harness
         public static string LastProgressSummaryInput = "";
         /// <summary>Requests that announced "Expect: 100-continue" (the client then waits before sending the body).</summary>
         public static int ExpectContinueRequests;
+        /// <summary>0.16.0: requests to name a chat, and the material of the last one.</summary>
+        public static int TitleRequests;
+        public static string LastTitleMaterial = "";
 
         public MockLlmServer(int port)
         {
@@ -81,6 +84,24 @@ namespace PlsqlDevAgent.Harness
                 }
 
                 if (headerLines.Any(l => l.StartsWith("Expect:", StringComparison.OrdinalIgnoreCase))) Interlocked.Increment(ref ExpectContinueRequests);
+
+                // 0.16.0: the plug-in asks for a name after a chat's first request. Answered before everything below: its
+                // material quotes the request, which may carry their markers, and it is not recorded as the last request.
+                // The answer has the extras models add (a label, quotes, bold, a final period, a second line).
+                if (body.Contains("You name a chat between a user and PL/Pilot"))
+                {
+                    Interlocked.Increment(ref TitleRequests);
+                    var material = (string)JObject.Parse(body)["messages"][1]["content"] ?? "";
+                    LastTitleMaterial = material;
+                    if (material.Contains("SLOWTITLE")) await Task.Delay(4000); // time for the next request to cut it short
+                    var request = System.Text.RegularExpressions.Regex.Match(material, @"The user's request:\n(.*)").Groups[1].Value;
+                    var words = string.Join(" ", request.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Take(4));
+                    await WriteAll(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n");
+                    foreach (var chunk in Final("Title: \"**Named – " + words + ".**\"\nA second line that is no part of the name"))
+                        await WriteAll(stream, "data: " + chunk.ToString(Formatting.None) + "\n\n");
+                    await WriteAll(stream, "data: [DONE]\n\n");
+                    return;
+                }
 
                 // 0.14.0 – a server that fails: busy twice (503, then fine), rejects the request (400), drops the connection
                 // before anything arrived (DROPEARLY) or in the middle of the answer (DROPMID); each only on the first attempts
@@ -259,6 +280,13 @@ namespace PlsqlDevAgent.Harness
 
             // messages typed while the agent works: read after the step (QUEUETEST), the next request after a final answer
             // (QUEUEFINAL, then QUEUEFOLLOW), back in the input box after Stop (QUEUESTOP)
+            if (request.Contains("TITLETEST")) return Final("TITLE-ANSWER: department 10 has 3 employees."); // 0.16.0 chat names
+            // 0.16.0: a request that takes several steps without a task list – four lookups, then the answer
+            if (request.Contains("PLANLATER"))
+            {
+                int lookups = calls.Count(c => c == "get_ide_context");
+                return lookups < 4 ? ToolCall("pl_" + (lookups + 1), "get_ide_context", new JObject()) : Final("PLANLATER finished after four lookups.");
+            }
             if (request.Contains("QUEUEFOLLOW")) return Final("Follow-up answered.");
             if (request.Contains("QUEUEFINAL")) return Final("First answer.");
             if (request.Contains("QUEUETEST") || request.Contains("QUEUESTOP"))

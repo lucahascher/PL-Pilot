@@ -63,7 +63,19 @@ header { display: flex; align-items: center; gap: 2px; height: 35px; padding: 0 
 header button.icon { padding: 4px; }
 header button.icon .ic { width: 18px; height: 18px; }
 header .title { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; margin-right: 8px; }
-header .ctx { flex: 1; min-width: 0; color: var(--desc); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header .ctx { flex: 0 1 auto; min-width: 0; margin-left: 6px; color: var(--desc); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the chat's name (0.16.0): the beginning of the first message, named by the model after the first request, renamed by a
+   click. It gets only the room between the title and the connection (flex-basis 0): the connection next to its guard
+   keeps its full width (shrink weights still took a fraction of a pixel from it at 110 % zoom – enough for "…") */
+header .namewrap { flex: 1 1 0; min-width: 0; display: flex; align-items: center; }
+#chatName { display: none; flex: 0 1 auto; min-width: 0; overflow: hidden; background: transparent; color: var(--fg-strong); padding: 2px 4px; margin-left: -4px;
+  border-radius: 4px; font-size: 12px; line-height: 18px; gap: 4px; }
+#chatName.show { display: inline-flex; }
+#chatName:hover { background: var(--hover); }
+#chatName .cn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#chatName .ic { width: 12px; height: 12px; color: var(--desc); visibility: hidden; }
+#chatName:hover .ic, #chatName:focus-visible .ic { visibility: visible; }
+#chatNameInput { flex: 1 1 auto; min-width: 0; font-size: 12px; padding: 1px 4px; margin-left: -4px; }
 .guard { font-size: 11px; border-radius: 2px; padding: 1px 6px; margin-right: 2px; white-space: nowrap; gap: 3px; line-height: 16px; }
 .guard .ic { width: 14px; height: 14px; vertical-align: -3px; }
 .guard.Protected { background: var(--error); color: #fff; }
@@ -362,6 +374,7 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 .chatitem .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chatitem .t .small { font-size: 12px; opacity: .75; }
 .chatitem .cur { font-size: 11px; opacity: .75; }
+.chatitem input.rename { width: 100%; padding: 0 4px; margin: 0 0 1px; }
 .chatitem button.icon { visibility: hidden; color: inherit; }
 .chatitem:hover button.icon, .chatitem.active button.icon { visibility: visible; }
 #settings { background: var(--editor); flex-direction: column; }
@@ -498,6 +511,7 @@ details.s-adv .adv-count { color: var(--desc); }
 <body>
 <header>
   <span class="title">PL/Pilot</span>
+  <span class="namewrap"><button id="chatName" title="Rename chat"><span class="cn" id="chatNameText"></span></button></span>
   <span class="ctx" id="ctx">…</span>
   <button class="guard Normal" id="guard" style="display:none"></button>
   <button class="icon" id="btnNew" title="New chat"></button>
@@ -771,6 +785,7 @@ let lang = 'en';
 const DE = {
   // header, input, history
   'Scroll to the end': 'Zum Ende scrollen',
+  'Rename chat': 'Chat umbenennen', 'Rename (F2)': 'Umbenennen (F2)',
   'New chat': 'Neuer Chat', 'Show chats…': 'Chats anzeigen…', 'Settings': 'Einstellungen', 'Close (Esc)': 'Schließen (Esc)',
   'Agent: works on the task and makes changes (with your approval). Plan: only investigates and proposes a plan.':
     'Agent: bearbeitet die Aufgabe und nimmt Änderungen vor (mit Ihrer Zustimmung). Plan: untersucht nur und schlägt einen Plan vor.',
@@ -1141,7 +1156,7 @@ function t(en, ...args) {
 const tr = t; // alias for places where 't' is used as a variable name
 /** Translates the static texts, placeholders and tooltips outside the chat messages. */
 function applyI18n() {
-  const skip = '#messages, #chatList, #popup, #tasks, #queue, #memoryList, #memorySummary, #memoryInfo, #memoryResult, #txn, #ctx, #modelLabel, #meter, #hint, #guard, #btnMode, #promptState, #rulesInfo, #testResult, #ctxDetect, #edInfo, #edTitle, #mcpList, #mcpError, #mcpTeamInfo, #skillsList, #skillsInfo, #shareResult, #teamInfo, #settingsHome, #settingsTitle, .adv-count, script, style';
+  const skip = '#messages, #chatList, #chatNameText, #popup, #tasks, #queue, #memoryList, #memorySummary, #memoryInfo, #memoryResult, #txn, #ctx, #modelLabel, #meter, #hint, #guard, #btnMode, #promptState, #rulesInfo, #testResult, #ctxDetect, #edInfo, #edTitle, #mcpList, #mcpError, #mcpTeamInfo, #skillsList, #skillsInfo, #shareResult, #teamInfo, #settingsHome, #settingsTitle, .adv-count, script, style';
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT,
     { acceptNode: n => n.parentElement && !n.parentElement.closest(skip) && n.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
   const nodes = [];
@@ -1219,6 +1234,7 @@ const ICON_PATHS = {
   plan: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>',
   chevdown: '<path d="M4.5 6.5L8 10l3.5-3.5"/>',
   arrowdown: '<path d="M8 2.5v11M3.5 9L8 13.5 12.5 9"/>',
+  pencil: '<path d="M11.2 2.4l2.4 2.4-7.9 7.9-3.1.7.7-3.1 7.9-7.9z"/><path d="M9.7 3.9l2.4 2.4"/>',
   play: '<path d="M5 3.5v9l7-4.5-7-4.5z"/>',
   rewind: '<path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.8"/><path d="M2.6 2.2v3h3"/><path d="M8 5.2V8l2 1.3"/>',
   eye: '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
@@ -1232,6 +1248,7 @@ const LOGOS = {};
 ['full', 'small'].forEach(k => { const tpl = document.getElementById('logo-' + k); const s = tpl ? tpl.innerHTML.trim() : ''; LOGOS[k] = s.startsWith('<svg') ? s : ''; });
 function logo(kind) { return LOGOS[kind] ? '<span class="brand">' + LOGOS[kind] + '</span>' : ''; }
 $('btnNew').innerHTML = icon('add');
+$('chatName').insertAdjacentHTML('beforeend', icon('pencil'));
 $('btnHistory').innerHTML = icon('history');
 $('btnSettings').innerHTML = icon('gear');
 $('btnCloseSettings').innerHTML = icon('close');
@@ -2290,11 +2307,14 @@ function renderChats() {
   chatActive = Math.min(chatActive, Math.max(0, items.length - 1));
   items.forEach((c, i) => {
     const d = el('div', 'chatitem' + (i === chatActive ? ' active' : ''),
-      '<div class="t"><div>' + esc(c.title) + '</div><div class="small">' + esc(c.updated) + ' · ' + esc(c.connection || t('no connection')) + ' · ' + t('{0} message(s)', c.messages) + '</div></div>' +
-      (c.id === chatCurrent ? '<span class="cur">' + t('current') + '</span>' : '') + '<button class="icon" title="' + t('Delete') + '">' + icon('trash') + '</button>');
+      '<div class="t"><div class="nm">' + esc(c.title) + '</div><div class="small">' + esc(c.updated) + ' · ' + esc(c.connection || t('no connection')) + ' · ' + t('{0} message(s)', c.messages) + '</div></div>' +
+      (c.id === chatCurrent ? '<span class="cur">' + t('current') + '</span>' : '') +
+      '<button class="icon ren" title="' + t('Rename (F2)') + '">' + icon('pencil') + '</button>' +
+      '<button class="icon del" title="' + t('Delete') + '">' + icon('trash') + '</button>');
     d.dataset.id = c.id;
     d.onclick = () => openChat(c.id);
-    d.querySelector('button').onclick = ev => {
+    d.querySelector('.ren').onclick = ev => { ev.stopPropagation(); renameChatItem(d, c); };
+    d.querySelector('.del').onclick = ev => {
       ev.stopPropagation();
       // the open chat is closed as well (the host clears the view); a running request is stopped
       const open = c.id === chatCurrent;
@@ -2328,8 +2348,66 @@ $('historyFilter').addEventListener('keydown', e => {
     chatActive = (chatActive + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
     rows.forEach((r, i) => { r.classList.toggle('active', i === chatActive); if (i === chatActive) r.scrollIntoView({ block: 'nearest' }); });
   } else if (e.key === 'Enter' && rows[chatActive]) { e.preventDefault(); openChat(rows[chatActive].dataset.id); }
+  else if (e.key === 'F2' && rows[chatActive]) {
+    e.preventDefault();
+    const c = chatItems.find(x => x.id === rows[chatActive].dataset.id);
+    if (c) renameChatItem(rows[chatActive], c);
+  }
   else if (e.key === 'Escape') { e.preventDefault(); closeHistory(); }
 });
+
+// ---------------------------------------------------------------- the chat's name (0.16.0)
+// The beginning of the first message until the model has named the chat after its first request (once); the user can
+// rename it – in the title bar or in the list of saved chats – and the model never renames it then.
+let chatTitle = '';
+function setChatTitle(title) {
+  chatTitle = title || '';
+  $('chatNameText').textContent = chatTitle;
+  $('chatNameText').title = chatTitle; // the whole name when it is cut
+  $('chatName').classList.toggle('show', !!chatTitle);
+}
+/** An input in place of a name: Enter or leaving it saves, Esc keeps the old name. */
+function editName(old, replace, done) {
+  const inp = el('input');
+  inp.value = old; inp.maxLength = 80; inp.spellcheck = false;
+  replace(inp);
+  inp.focus(); inp.select();
+  let finished = false;
+  const finish = save => {
+    if (finished) return;
+    finished = true;
+    const v = inp.value.replace(/\s+/g, ' ').trim();
+    done(save && v && v !== old ? v : null, inp);
+  };
+  // the row of the list opens its chat on a click, Esc closes the list
+  ['click', 'mousedown'].forEach(ev => inp.addEventListener(ev, e => e.stopPropagation()));
+  inp.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  inp.addEventListener('blur', () => finish(true));
+  return inp;
+}
+$('chatName').onclick = () => {
+  if ($('chatNameInput')) return;
+  const b = $('chatName');
+  editName(chatTitle, inp => { inp.id = 'chatNameInput'; b.classList.remove('show'); b.after(inp); }, (name, inp) => {
+    inp.remove();
+    if (name) { setChatTitle(name); send({ type: 'rename_chat', title: name }); }
+    else setChatTitle(chatTitle);
+    inputEl.focus();
+  });
+};
+function renameChatItem(row, c) {
+  const nm = row.querySelector('.nm');
+  if (!nm) return;
+  editName(c.title, inp => { inp.className = 'rename'; nm.replaceWith(inp); }, name => {
+    if (name) { c.title = name; send({ type: 'rename_chat', id: c.id, title: name }); }
+    renderChats();
+    $('historyFilter').focus();
+  });
+}
 function replay(events) {
   showEmpty();
   replaying = true;
@@ -3174,6 +3252,7 @@ function onHost(m) {
     case 'history_deleted': prompts = []; promptIdx = 0; $('historyResult').textContent = m.text; break;
     case 'memories': renderMemories(m); break;
     case 'replay': replay(m.events || []); break;
+    case 'chat_title': if ($('chatNameInput')) chatTitle = m.title || ''; else setChatTitle(m.title); break; // not while the user types a name
     case 'mention_results':
       if (pop.pendingQ === m.q && document.activeElement === inputEl)
         showPopup('mention', (m.items || []).map(it => ({ label: it.label, detail: it.detail, insert: it.insert, partial: !!it.partial })), pop.pendingStart, m.q);

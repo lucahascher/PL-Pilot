@@ -836,6 +836,10 @@ namespace PlsqlDevAgent.Agent
                     : $"The task list of an earlier request still has open tasks ({string.Join("; ", earlierOpen)}). This message is a new request: " +
                       "work on it and do not continue those tasks unless it asks for that. When you plan this request, replace the list with update_tasks.");
             }
+            // user report (0.16.0): the model planned its first request with a task list, later ones no more – the finished
+            // list ("All tasks are completed") looked like the end of it, and the rule is far back in the system prompt
+            else if (_tasks.Count > 0 && !continuesEarlierWork)
+                notes.Add(NewRequestTasksNote);
             if (LocalChanges.Describe(_ctx.ChangeTarget.Value) is string target)
                 notes.Add($"Changes of objects that also have local source files go to: {target} (the user's choice in this chat).");
             // small models follow a note in the message better than a rule deep in the system prompt (gemma4:12b explained
@@ -891,8 +895,8 @@ namespace PlsqlDevAgent.Agent
             _history.Add(userMessage);
             if (_checkpoint != null) _checkpointMessages[_checkpoint] = (string)userMessage["content"];
 
-            int continues = 0, stepsInRound = 0, lookupTurns = 0, focusNudges = 0, rawToolCalls = 0, turnsSinceTasks = 0, toolCallsInRequest = 0;
-            bool progressSinceNudge = true, memoryTouched = false, memoryNoted = false, permissionNudged = false;
+            int continues = 0, stepsInRound = 0, lookupTurns = 0, focusNudges = 0, rawToolCalls = 0, turnsSinceTasks = 0, toolCallsInRequest = 0, toolTurns = 0;
+            bool progressSinceNudge = true, memoryTouched = false, memoryNoted = false, permissionNudged = false, planNoted = false;
             for (int step = 0; ; step++, stepsInRound++)
             {
                 if (stepsInRound >= Config.MaxSteps)
@@ -1149,6 +1153,18 @@ namespace PlsqlDevAgent.Agent
                     turnsSinceTasks = 0;
                 }
 
+                // a request that turns out to take several steps but has no task list of its own: once, the newest tool result
+                // suggests one (like Claude Code's reminder; user report 0.16.0: after the first request the model planned no
+                // more). Not in plan mode – there the list is the plan at the end
+                toolTurns++;
+                if (!planMode && !planNoted && !_tasksCurrent && toolTurns >= PlanNoteAfterTurns
+                    && _history.Last is JObject newestStep && (string)newestStep["role"] == "tool")
+                {
+                    newestStep["content"] = (string)newestStep["content"] + "\n\n" + PlanNote(toolTurns);
+                    planNoted = true;
+                    Log.Info($"Plan note after {toolTurns} turns without a task list");
+                }
+
                 // the memory: models save only when asked unless reminded. Once per larger request, when its task list is (almost)
                 // done and nothing was saved, the newest tool result reminds the model to save what it learned together with the
                 // final answer – it comes in the next turn anyway, so this costs no extra model turn
@@ -1269,6 +1285,19 @@ namespace PlsqlDevAgent.Agent
 
         /// <summary>Model turns without update_tasks (and without a change) before the task list note.</summary>
         public const int TaskNoteAfterTurns = 3;
+
+        /// <summary>Model turns with tool calls in a request without its own task list before the plan note.</summary>
+        public const int PlanNoteAfterTurns = 3;
+
+        /// <summary>For a new request after one whose task list is finished: plan this one with a new list.</summary>
+        public const string NewRequestTasksNote =
+            "The task list of an earlier request is completed. This message is a new request: if it takes 3 or more steps, plan it " +
+            "first with a new task list (update_tasks replaces the old one).";
+
+        internal static string PlanNote(int turns) =>
+            $"[Note from PL/Pilot: this request has taken {turns} steps so far without a task list. If more than two steps remain, " +
+            "write your plan with update_tasks in your next response, together with your next tool call (the steps done as completed, " +
+            "then the open ones) – the user follows your progress there. If the task is almost done, ignore this note.]";
 
         /// <summary>Tool calls of a request from which the end of its task list gets the memory note (smaller ones rarely teach much).</summary>
         public const int MemoryNoteMinToolCalls = 5;
@@ -1980,6 +2009,31 @@ namespace PlsqlDevAgent.Agent
             Log.Info($"Compacted conversation: ~{before} -> ~{after} tokens");
             _ui.Compacted(summary, before, after);
             _ui.ContextUsage(after, Config.ContextWindowTokens, true);
+        }
+
+        /// <summary>The instruction for <see cref="SuggestChatTitleAsync"/>.</summary>
+        internal const string ChatTitlePrompt =
+            "You name a chat between a user and PL/Pilot, an AI agent in PL/SQL Developer (Oracle), for the user's list of saved chats. " +
+            "Reply with the name only: 3 to 7 words that say what the chat is about – what was asked or done – with the exact names of " +
+            "the main database objects or files. Write it in the language of the user's request. No quotes, no Markdown, no final period.";
+
+        /// <summary>
+        /// A short name for the chat (0.16.0), written by the model from the chat's first request – <paramref name="material"/>:
+        /// the request, the tools used, the answer. A call of its own outside the conversation (no tools, nothing shown, not
+        /// counted as context); null when the model gave no usable name.
+        /// </summary>
+        public async Task<string> SuggestChatTitleAsync(string material, CancellationToken ct)
+        {
+            var messages = new JArray
+            {
+                new JObject { ["role"] = "system", ["content"] = ChatTitlePrompt },
+                new JObject { ["role"] = "user", ["content"] = material },
+            };
+            var cfg = Config.Clone();
+            // a few words – the limit leaves a thinking model room for its thoughts
+            cfg.MaxTokens = cfg.MaxTokens > 0 ? Math.Min(cfg.MaxTokens, 1500) : 1500;
+            var turn = await _client.StreamChatAsync(cfg, messages, null, null, ct).ConfigureAwait(false);
+            return ChatStore.CleanTitle(turn.Content, fromModel: true);
         }
 
         /// <summary>Steps (an answer of the model with its tool results) at the end of a request that stay when its earlier steps are compacted.</summary>

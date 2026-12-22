@@ -3001,8 +3001,9 @@ namespace PlsqlDevAgent.Testing
             Line("Token meter: " + meter);
             Check("token meter shows usage", meter.Contains(" of "));
             var saved = ChatStore.List().FirstOrDefault();
-            Line($"Newest saved chat: {saved?.Title} ({saved?.Messages} messages, {saved?.Updated:HH:mm:ss})");
-            Check("chat was saved", saved != null && saved.Title.StartsWith(prompt.Substring(0, 20)));
+            Line($"Newest saved chat: {saved?.Title} (named by: {saved?.TitleSource ?? "first message"}; {saved?.Messages} messages, {saved?.Updated:HH:mm:ss})");
+            // since 0.16.0 the model names the chat after its first request (until then: the beginning of the first message)
+            Check("chat was saved", saved != null && (saved.TitleSource == "model" || saved.Title.StartsWith(prompt.Substring(0, 20))));
             await ScreenshotAsync(chat, Path.Combine(_dir, "chat2.png"));
         }
 

@@ -1,5 +1,40 @@
 # PL/Pilot – Release Notes
 
+## 0.16.0 – 2026-12-22
+
+### New
+
+- **Chats get a name that says what was done.** A chat used to be listed under the first words of its first message –
+  "/review" or "why does this fail?" said little about it. Now, after the first request, the model gives the chat a
+  short name from the request, the tools it used and its answer, in the language of the request (e.g. "Fix ORA-00904
+  in EMP_API.GET_SALARY"). This happens once: later questions in the chat do not rename it. The call runs after the
+  request, never alongside one (a local server that answers one request at a time would make the agent wait); a new
+  request cuts it short and it is made again afterwards. Until the name arrives, or if the model gives none, the first
+  words stay. With the chat history off the model is not asked.
+- **The name in the title bar.** The open chat's name shows at the top, between "PL/Pilot" and the connection; the
+  connection keeps its full width and the name gets the room that is left.
+- **Rename a chat.** Click the name in the title bar, or use the pencil (or F2) in the list of saved chats; Enter saves,
+  Esc keeps the old name. A name you give is never replaced by the model, and a chat renamed in the list keeps its
+  date and its place.
+
+### Improved
+
+- **The task list in later requests.** The agent planned the first request of a chat with a task list and later ones
+  hardly ever: the rule is far back in the system prompt, and the finished list ("All tasks are completed") looked
+  like the end of it. Now a new request after a finished list is told to plan with a new list if it takes 3 or more
+  steps, and a request that takes several steps without a list of its own gets one reminder in the newest tool result
+  (no extra model turn; not in Plan mode, where the list is the plan at the end). The system prompt says that each
+  later request gets its own list.
+
+### Tested
+
+- Harness: the name while the first request runs and after it (one model call, saved with the chat), no new name after
+  the next request, renaming in the title bar (real click, Esc, Enter) and in the list (F2, pencil, Esc keeps the list
+  open, date and place stay), a name given while the first request runs, a naming call cut short by a new request and
+  made again, the connection not cut by a long name, and the clean-up of the model's answer (label, quotes, Markdown,
+  final period). Task list: the note for the request after a finished list (not in a chat without one), one reminder
+  after three steps without a list, none in Plan mode.
+
 ## 0.15.0 – 2026-12-21
 
 ### New

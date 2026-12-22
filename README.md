@@ -251,6 +251,9 @@ not repeated as it is: the model is told and writes the call again.
   the changes, not only get them. It keeps working on its own; the answers get a little longer.
 - **Code blocks** in answers: copy, insert at the cursor, replace the selection or open in a new SQL window.
 - **History:** chats are saved (if enabled) and can be reopened; ↑ / ↓ recall previous prompts.
+- **Chat names:** after the first request the model gives the chat a short name from what was asked and done (once –
+  later questions do not change it). The name shows in the title bar; click it to rename the chat, or use the pencil
+  (or F2) in the list of saved chats. A name you give is never replaced.
 
 <p>
 <img src="docs/images/approval.png" width="49%" alt="An approval card for an UPDATE statement with Allow, Always Allow and Reject">
@@ -360,7 +363,7 @@ database account. See [SECURITY.md](SECURITY.md) for the full model and how to r
 - The connection password is never read. The API key is stored encrypted for your Windows user (DPAPI).
 - *Settings → Local data* controls what is kept on the PC:
   - **Save chat history** on/off — off means nothing is written, and saved chats and the prompt history
-    are deleted;
+    are deleted (and the model is not asked to name chats);
   - saved content **without tool results** (default: no query results, file or object contents) or full;
   - **retention** for saved chats (default 30 days), source backups (90) and the log (30);
   - **Delete saved chats now**.
@@ -543,7 +546,7 @@ hashes, licenses) and the parts of Windows it runs on (.NET Framework 4.8 with i
 
 ```powershell
 curl.exe -X POST "https://dtrack.example/api/v1/bom" -H "X-Api-Key: $env:DT_API_KEY" `
-  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.15.0" -F "bom=@dist\PLPilot.cdx.json"
+  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.16.0" -F "bom=@dist\PLPilot.cdx.json"
 ```
 
 ### Testing

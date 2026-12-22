@@ -12,6 +12,11 @@ namespace PlsqlDevAgent.Agent
     {
         public string Id;
         public string Title;
+        /// <summary>
+        /// Who named the chat: "model" (once, after its first request), "user" (renamed; never replaced) or null (the
+        /// beginning of the first message, as before 0.16.0).
+        /// </summary>
+        public string TitleSource;
         public DateTime Created;
         public DateTime Updated;
         public string Connection;
@@ -47,7 +52,7 @@ namespace PlsqlDevAgent.Agent
                 var index = ReadIndex().Where(h => h.Id != chat.Id).ToList();
                 index.Add(new ChatHeader
                 {
-                    Id = chat.Id, Title = chat.Title, Created = chat.Created, Updated = chat.Updated,
+                    Id = chat.Id, Title = chat.Title, TitleSource = chat.TitleSource, Created = chat.Created, Updated = chat.Updated,
                     Connection = chat.Connection, Model = chat.Model, Messages = chat.Messages,
                 });
                 index = index.OrderByDescending(h => h.Updated).ToList();
@@ -134,11 +139,48 @@ namespace PlsqlDevAgent.Agent
             try { if (File.Exists(path)) File.Delete(path); } catch { }
         }
 
+        /// <summary>Gives a saved chat the user's name; its date and its place in the list stay. False if it is gone.</summary>
+        public static bool Rename(string id, string title)
+        {
+            lock (Sync)
+            {
+                var chat = Load(id);
+                if (chat == null) return false;
+                chat.Title = title;
+                chat.TitleSource = "user";
+                Save(chat);
+                return true;
+            }
+        }
+
         public static string MakeTitle(string firstUserMessage)
         {
             var t = (firstUserMessage ?? "").Replace("\r", " ").Replace("\n", " ").Replace("```sql", "").Replace("```", "").Trim();
             while (t.Contains("  ")) t = t.Replace("  ", " ");
             return t.Length > 70 ? t.Substring(0, 67) + "…" : (t.Length == 0 ? "(empty chat)" : t);
+        }
+
+        /// <summary>Longest chat name, from the model or typed by the user.</summary>
+        public const int MaxTitleLength = 80;
+
+        /// <summary>
+        /// A chat name as one tidy line, or null when nothing is left. <paramref name="fromModel"/>: the model's answer – its
+        /// first line, without a "Title:" label, quotes, Markdown or a final period (models add them despite the prompt).
+        /// </summary>
+        public static string CleanTitle(string text, bool fromModel)
+        {
+            var s = (text ?? "").Replace("\r", "\n");
+            if (fromModel)
+            {
+                // the first line with a word in it (not a ``` fence)
+                s = s.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Any(char.IsLetterOrDigit)) ?? "";
+                s = System.Text.RegularExpressions.Regex.Replace(s, @"^(?:#+\s*|(?:chat\s*)?(?:title|name|titel)\s*:\s*)", "",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                s = s.Trim().Trim('"', '\'', '`', '*', '_', '„', '“', '”', '«', '»').Trim().TrimEnd('.').Trim();
+            }
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"\s+", " ").Trim();
+            if (s.Length > MaxTitleLength) s = s.Substring(0, MaxTitleLength - 1).TrimEnd() + "…";
+            return s.Length == 0 ? null : s;
         }
     }
 

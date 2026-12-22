@@ -200,7 +200,7 @@ namespace PlsqlDevAgent.Harness
                     if (!string.IsNullOrEmpty(only))
                         await (Task)GetType().GetMethod(only, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(this, null);
                     else if (PlsqlDevAgent.Util.L.German) await GermanChecks();
-                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); await Release0100Checks(); await Release0110Checks(); await Release0120Checks(); await Release0140Checks(); await InputAndWheelChecks(); }
+                    else { await FeatureChecks(); await LongTaskChecks(); await ParallelAndScrollChecks(); await RewindUiChecks(); await TransactionUiChecks(); await SchemaChecks(); await SpeedChecks(); await SecurityUiChecks(); await PromptChecks(); await ContextWindowChecks(); await LoopChecks(); await McpChecks(); await McpTeamChecks(); await SourceReadChecks(); await ExploreChecks(); await WindowAndProgressChecks(); await BindingAndLargeUnitChecks(); await SerialSqlChecks(); await LocalFilesChecks(); await FocusChecks(); await AgentLoopChecks(); await QueueChecks(); await MemoryChecks(); await SkillsAndTeamSettingsChecks(); await RemoteSkillsChecks(); await AskUserChecks(); await SkillCommandChecks(); await Release090Checks(); await Release0100Checks(); await Release0110Checks(); await Release0120Checks(); await Release0140Checks(); await InputAndWheelChecks(); await ChatTitleChecks(); await TaskListChecks(); }
                 }
 
                 var transcript = await chat.ExecuteScriptAsync("document.getElementById('messages').innerText");
@@ -2346,7 +2346,7 @@ namespace PlsqlDevAgent.Harness
             bool savedBefore = ChatStore.List().Any(h => (h.Title ?? "").Contains("CHAT-TO-DELETE"));
             await Js("document.getElementById('btnHistory').click()");
             await Task.Delay(700);
-            await Js("window.confirm = () => true; [...document.querySelectorAll('#chatList .chatitem')].find(d => d.querySelector('.cur')).querySelector('button').click()");
+            await Js("window.confirm = () => true; [...document.querySelectorAll('#chatList .chatitem')].find(d => d.querySelector('.cur')).querySelector('button.del').click()");
             await Task.Delay(900);
             var view = await Js("document.querySelectorAll('#messages .msg.user').length + '|' + !!document.querySelector('#messages .empty')");
             await Js("closeHistory()");
@@ -3309,6 +3309,170 @@ namespace PlsqlDevAgent.Harness
                 _chat.Size = size;
                 await Task.Delay(400);
             }
+        }
+
+        /// <summary>
+        /// 0.16.0: the chat's name – the beginning of the first message at first, named by the model after the first request
+        /// (once) and shown in the title bar; renamed by the user in the title bar or in the list of saved chats, and then
+        /// never again by the model.
+        /// </summary>
+        private async Task ChatTitleChecks()
+        {
+            Check("names from the model are cleaned up (label, quotes, Markdown, final period, more lines), long ones cut",
+                ChatStore.CleanTitle("Title: \"**Fix EMP_API.list_emps.**\"\nmore", true) == "Fix EMP_API.list_emps"
+                && ChatStore.CleanTitle("\n# Langsame Abfrage in EMP_API beschleunigt\n", true) == "Langsame Abfrage in EMP_API beschleunigt"
+                && ChatStore.CleanTitle("Name: `Gehaltserhöhung`", true) == "Gehaltserhöhung"
+                && ChatStore.CleanTitle("```\nIndex für EMP.DEPTNO\n```", true) == "Index für EMP.DEPTNO"
+                && ChatStore.CleanTitle(new string('x', 100), false).Length == ChatStore.MaxTitleLength
+                && ChatStore.CleanTitle("  \n ", false) == null);
+
+            const string NameJs = "document.getElementById('chatName').classList.contains('show') ? document.getElementById('chatNameText').textContent : ''";
+            async Task WaitIdle() { for (int i = 0; i < 100 && _chat.IsBusy; i++) await Task.Delay(100); await Task.Delay(1500); }
+            async Task ClickName()
+            {
+                var box = Newtonsoft.Json.Linq.JObject.Parse(await Js("(r => JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 }))(document.getElementById('chatName').getBoundingClientRect())"));
+                await ClickAtAsync((double)box["x"], (double)box["y"]);
+            }
+            Task<string> Type(string selector, string value, string key) =>
+                Js("(i => { if (!i) return 'none'; i.value = " + JsonConvert.SerializeObject(value) + "; i.dispatchEvent(new KeyboardEvent('keydown', { key: '" + key + "', bubbles: true })); return 'ok'; })(document.querySelector('" + selector + "'))");
+
+            // 1. the first request: its beginning at once, the model's name after it – once
+            await NewChat();
+            var empty = await Js(NameJs);
+            int calls = _chat.TitleCalls;
+            await Js("document.getElementById('input').value = 'TITLETEST SLOWMODEL how many employees work in department 10?'; submit();");
+            await Task.Delay(700);
+            var early = await Js(NameJs);
+            Check($"a new chat has no name in the title bar ({empty}); while the first request runs it shows its beginning ({early})",
+                empty == "" && early.StartsWith("TITLETEST SLOWMODEL how many"));
+            await WaitIdle();
+            var named = await Js(NameJs);
+            var saved = ChatStore.List().First();
+            Check($"after the first request the model names the chat ({named}, {_chat.TitleCalls - calls} call); saved with it ({saved.Title}, {saved.TitleSource})",
+                named == "Named – TITLETEST SLOWMODEL how many" && _chat.TitleCalls == calls + 1 && saved.Title == named && saved.TitleSource == "model");
+            Check("the model gets the request and the answer to name the chat from",
+                _chat.LastTitleMaterial.StartsWith("The user's request:\nTITLETEST SLOWMODEL") && _chat.LastTitleMaterial.Contains("The agent's answer:\nTITLE-ANSWER"));
+            await _chat.CapturePageAsync(Path.Combine(_autoTestDir, "chat-title.png"));
+            // a long name is cut before the connection is
+            var header = await Js("(() => { const c = document.getElementById('ctx'), n = document.getElementById('chatName'); " +
+                "return JSON.stringify({ ctx: c.textContent, ctxW: c.clientWidth, ctxFull: c.scrollWidth, nameW: n.offsetWidth, nameFull: n.querySelector('.cn').scrollWidth, header: document.querySelector('header').clientWidth }); })()");
+            var hj = Newtonsoft.Json.Linq.JObject.Parse(header);
+            var ctxCut = await Js("(c => { const r = document.createRange(); r.selectNodeContents(c); return String(r.getBoundingClientRect().width > c.getBoundingClientRect().width + 0.01); })(document.getElementById('ctx'))");
+            Check($"a long name is cut in the title bar, the connection is not ({header}, connection cut: {ctxCut})", ctxCut == "false" && (int)hj["nameW"] < (int)hj["nameFull"]);
+            await SendAndWait("TITLETEST a second question");
+            await Task.Delay(500);
+            var second = await Js(NameJs);
+            Check($"the next request does not rename the chat ({second}, {_chat.TitleCalls - calls} call)", second == named && _chat.TitleCalls == calls + 1);
+
+            // 2. renamed in the title bar: a real click on the name, Esc keeps it, Enter saves it
+            await ClickName();
+            var editing = await Js("(i => i ? i.value + '|' + (document.activeElement === i) : 'none')(document.getElementById('chatNameInput'))");
+            await Type("#chatNameInput", "Esc keeps the name", "Escape");
+            await Task.Delay(300);
+            var afterEsc = await Js(NameJs);
+            await ClickName();
+            await Type("#chatNameInput", "  Dept 10   head count ", "Enter");
+            await Task.Delay(700);
+            var renamed = await Js(NameJs);
+            saved = ChatStore.List().First();
+            Check($"a click on the name edits it ({editing}), Esc keeps it ({afterEsc}), Enter saves it ({renamed}; saved {saved.Title}, {saved.TitleSource})",
+                editing == named + "|true" && afterEsc == named && renamed == "Dept 10 head count" && saved.Title == renamed && saved.TitleSource == "user");
+
+            // 3. a name the user gave is never replaced by the model – also when given while the first request runs
+            await NewChat();
+            calls = _chat.TitleCalls;
+            await Js("document.getElementById('input').value = 'TITLETEST SLOWMODEL named by the user'; submit();");
+            await Task.Delay(700);
+            await ClickName();
+            await Type("#chatNameInput", "My own name", "Enter");
+            await WaitIdle();
+            var own = await Js(NameJs);
+            Check($"a name given while the first request runs stays: the model is not asked ({own}, {_chat.TitleCalls - calls} calls, saved {ChatStore.List().First().Title})",
+                own == "My own name" && _chat.TitleCalls == calls && ChatStore.List().First().Title == "My own name");
+
+            // 4. a new request cuts a naming call short (a server that answers one request at a time would make it wait); the
+            //    model is asked again after that request
+            await NewChat();
+            calls = _chat.TitleCalls;
+            await SendAndWait("TITLETEST SLOWTITLE first");
+            await SendAndWait("TITLETEST next, while the name is asked for");
+            for (int i = 0; i < 40 && (await Js(NameJs)) != "Named – TITLETEST SLOWTITLE first"; i++) await Task.Delay(250);
+            var retried = await Js(NameJs);
+            Check($"a new request cuts the naming call short, the model is asked again after it ({_chat.TitleCalls - calls} calls; {retried})",
+                _chat.TitleCalls == calls + 2 && retried == "Named – TITLETEST SLOWTITLE first");
+
+            // 5. the list of saved chats: F2 renames the chosen chat, the pencil another one; Esc keeps the name, the list stays
+            //    open; date and place in the list stay
+            await NewChat();
+            var listBefore = ChatStore.List();
+            await Js("document.getElementById('btnHistory').click()");
+            await Task.Delay(700);
+            var firstId = await Js("document.querySelector('#chatList .chatitem').dataset.id");
+            await Js("document.getElementById('historyFilter').dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }))");
+            await Task.Delay(200);
+            var listEdit = await Js("(i => i ? i.value + '|' + (document.activeElement === i) : 'none')(document.querySelector('#chatList input.rename'))");
+            await Type("#chatList input.rename", "Renamed in the list", "Enter");
+            await Task.Delay(800);
+            var listAfter = ChatStore.List();
+            var first = listAfter.FirstOrDefault(h => h.Id == firstId);
+            var shown = await Js("document.querySelector('#chatList .chatitem .nm').textContent");
+            Check($"F2 in the list edits the chosen chat's name ({listEdit}), Enter saves it ({first?.Title}, {first?.TitleSource}, shown {shown}); date and place stay",
+                firstId == listBefore[0].Id && listEdit == listBefore[0].Title + "|true" && first?.Title == "Renamed in the list" && first.TitleSource == "user"
+                && Math.Abs((first.Updated - listBefore[0].Updated).TotalSeconds) < 1 && listAfter[0].Id == firstId && shown == "Renamed in the list");
+            await Js("document.querySelectorAll('#chatList .chatitem')[1].querySelector('button.ren').click()");
+            await Task.Delay(200);
+            var pencil = await Type("#chatList input.rename", "not saved", "Escape");
+            await Task.Delay(400);
+            var secondShown = await Js("document.querySelectorAll('#chatList .chatitem')[1].querySelector('.nm').textContent");
+            var listOpen = await Js("String(document.getElementById('history').classList.contains('open'))");
+            Check($"the pencil edits another chat's name ({pencil}), Esc keeps it ({secondShown}) and the list stays open ({listOpen})",
+                pencil == "ok" && secondShown == listBefore[1].Title && listOpen == "true" && ChatStore.List()[1].Title == listBefore[1].Title);
+
+            // 6. opened: the name in the title bar; renamed in the list while open: the title bar follows
+            await Js("document.querySelector('#chatList .chatitem').click()");
+            await Task.Delay(900);
+            var opened = await Js(NameJs);
+            await Js("document.getElementById('btnHistory').click()");
+            await Task.Delay(700);
+            await Js("document.getElementById('historyFilter').dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }))");
+            await Task.Delay(200);
+            await Type("#chatList input.rename", "Open chat renamed in the list", "Enter");
+            await Task.Delay(800);
+            var followed = await Js(NameJs);
+            await Js("closeHistory()");
+            Check($"an opened chat shows its name in the title bar ({opened}); renamed in the list, the title bar follows ({followed})",
+                opened == "Renamed in the list" && followed == "Open chat renamed in the list");
+            await NewChat();
+        }
+
+        /// <summary>
+        /// 0.16.0, user report "the model only uses the tasks for the first task": a new request after a finished task list
+        /// is told to plan with a new list, and a request that takes several steps without a list gets one reminder.
+        /// </summary>
+        private async Task TaskListChecks()
+        {
+            await NewChat();
+            await SendAndWait("TITLETEST a question in a chat without a task list");
+            Check("a chat without a task list: no note about an earlier list", !MockLlmServer.LastUserContent.Contains("The task list of an earlier request is completed"));
+            await SendAndWait("LONGTASK do two things");
+            await SendAndWait("TITLETEST the next request after the finished list");
+            Check("the request after a finished task list is told to plan with a new list",
+                MockLlmServer.LastUserContent.Contains(AgentSession.NewRequestTasksNote));
+
+            await NewChat();
+            await SendAndWait("PLANLATER look around four times");
+            var results = Newtonsoft.Json.Linq.JArray.Parse(MockLlmServer.LastMessagesJson).Where(m => (string)m["role"] == "tool").Select(m => (string)m["content"] ?? "").ToList();
+            int at = results.FindIndex(c => c.Contains("steps so far without a task list"));
+            Check($"several steps without a task list: the third tool result suggests one, once (result {at + 1} of {results.Count})",
+                at == 2 && results.Count(c => c.Contains("without a task list")) == 1);
+
+            await NewChat();
+            await Js("document.getElementById('btnMode').click()"); // plan mode: the list is the plan at the end
+            await SendAndWait("PLANLATER look around four times in plan mode");
+            await Js("document.getElementById('btnMode').click()");
+            var planResults = Newtonsoft.Json.Linq.JArray.Parse(MockLlmServer.LastMessagesJson).Where(m => (string)m["role"] == "tool").Select(m => (string)m["content"] ?? "").ToList();
+            Check($"in plan mode no such reminder ({planResults.Count} tool results)", planResults.Count == 4 && !planResults.Any(c => c.Contains("without a task list")));
+            await NewChat();
         }
 
         /// <summary>Set by --screenshots: folder for the README images.</summary>

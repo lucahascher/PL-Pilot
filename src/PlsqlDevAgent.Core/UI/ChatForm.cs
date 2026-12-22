@@ -49,6 +49,14 @@ namespace PlsqlDevAgent.UI
         private readonly Dictionary<string, JObject> _assistantEvents = new Dictionary<string, JObject>();
         private string _chatId = NewChatId();
         private DateTime _chatCreated = DateTime.Now;
+        /// <summary>The chat's name once the model or the user gave it one (null: the beginning of the first message).</summary>
+        private string _chatTitle;
+        /// <summary>"model", "user" or null – see <see cref="ChatHeader.TitleSource"/>.</summary>
+        private string _titleSource;
+        /// <summary>The model was asked for a name in this chat already (once; again only if a new request cut the call short).</summary>
+        private bool _titleTried;
+        /// <summary>The model's naming call while it runs.</summary>
+        private CancellationTokenSource _titleCts;
 
         // prompt history (arrow-up in the input box)
 
@@ -411,6 +419,7 @@ namespace PlsqlDevAgent.UI
                     foreach (var p in _pending) _web.CoreWebView2.PostWebMessageAsJson(p);
                     _pending.Clear();
                     Post(TransactionJson(), false);
+                    PostTitle();
                     UpdateContext();
                     RefreshSkillCommands();
                     break;
@@ -584,6 +593,10 @@ namespace PlsqlDevAgent.UI
 
                 case "open_chat":
                     OpenChat((string)msg["id"]);
+                    break;
+
+                case "rename_chat":
+                    RenameChat((string)msg["id"], (string)msg["title"]);
                     break;
 
                 case "delete_chat":
@@ -968,6 +981,7 @@ namespace PlsqlDevAgent.UI
             }
             // the page shows the message itself when it sends it; a queued one is shown now, as the request it has become
             Post(pageShown ? new JObject { ["type"] = "checkpoint", ["id"] = checkpoint } : userEvent, false);
+            PostTitle(); // the first message names a new chat until the model has named it
             return true;
         }
 
@@ -1337,6 +1351,15 @@ namespace PlsqlDevAgent.UI
                 Post(new JObject { ["type"] = "rewind_done", ["checkpoint"] = checkpoint, ["callId"] = callId, ["truncated"] = truncated, ["prompt"] = prompt }, false);
                 if (lines.Count > 0)
                     Post(new JObject { ["type"] = "rewound", ["lines"] = new JArray(lines), ["reverted"] = reverted, ["revertedCalls"] = revertedCalls });
+                if (truncated)
+                {
+                    // the first message itself was taken back to be edited: the model's name told what it asked, so the next
+                    // first message gets a new one (a name the user gave stays)
+                    bool anyUser;
+                    lock (_eventsLock) anyUser = _events.Any(e => (string)e["type"] == "user");
+                    if (!anyUser && _titleSource == "model") { _chatTitle = null; _titleSource = null; _titleTried = false; }
+                    PostTitle();
+                }
                 SaveChat();
             });
         }
@@ -1392,7 +1415,8 @@ namespace PlsqlDevAgent.UI
                 record = new ChatRecord
                 {
                     Id = _chatId,
-                    Title = ChatStore.MakeTitle((string)firstUser["text"]),
+                    Title = _chatTitle ?? ChatStore.MakeTitle((string)firstUser["text"]),
+                    TitleSource = _chatTitle != null ? _titleSource : null,
                     Created = _chatCreated,
                     Updated = DateTime.Now,
                     Connection = ctx?.Connected == true ? $"{ctx.User}@{ctx.Database}" : "",
@@ -1437,9 +1461,124 @@ namespace PlsqlDevAgent.UI
             lock (_eventsLock) { _events = new JArray(); _assistantEvents.Clear(); }
             _chatId = NewChatId();
             _chatCreated = DateTime.Now;
+            ResetTitle(null, null);
             _session.Journal = ChangeJournal.For(_chatId);
             UpdateContext(); // the choice for objects with local files starts empty again
             PostQueue(); // the queue of the stopped request is gone
+            PostTitle();
+        }
+
+        /// <summary>The name state of the chat that is opened now (a naming call for the previous one is dropped).</summary>
+        private void ResetTitle(string title, string source)
+        {
+            try { _titleCts?.Cancel(); } catch (ObjectDisposedException) { }
+            _titleCts = null;
+            _chatTitle = source != null ? title : null;
+            _titleSource = source;
+            _titleTried = false;
+        }
+
+        /// <summary>The name of the open chat: given by the model or the user, else the beginning of the first message ("" if none yet).</summary>
+        private string CurrentTitle()
+        {
+            lock (_eventsLock)
+            {
+                if (_chatTitle != null) return _chatTitle;
+                var first = _events.FirstOrDefault(e => (string)e["type"] == "user");
+                return first == null ? "" : ChatStore.MakeTitle((string)first["text"]);
+            }
+        }
+
+        /// <summary>Test hook: how often the model was asked to name a chat, and the last material it got.</summary>
+        public int TitleCalls { get; private set; }
+        public string LastTitleMaterial { get; private set; }
+
+        /// <summary>The name in the page's title bar.</summary>
+        private void PostTitle() => Post(new JObject { ["type"] = "chat_title", ["title"] = CurrentTitle(), ["source"] = _titleSource }, false);
+
+        /// <summary>
+        /// After a request: the model names the chat – once, from its first request (0.16.0). Not while a request runs (a local
+        /// server mostly answers one request at a time, the agent would wait for it), not for a chat the user named, and not
+        /// with the chat history off (the name would be shown only in the title bar, for this chat only).
+        /// </summary>
+        private void MaybeNameChat()
+        {
+            if (_titleSource != null || _titleTried || _session.IsBusy || !_config.SaveChatHistory || _shuttingDown) return;
+            var material = TitleMaterial();
+            if (material == null) return; // the first request has no answer yet (stopped, failed): after the next request
+            _titleTried = true;
+            TitleCalls++;
+            LastTitleMaterial = material;
+            var chatId = _chatId;
+            var cts = _titleCts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            Task.Run(async () =>
+            {
+                string title = null;
+                try { title = await _session.SuggestChatTitleAsync(material, cts.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { Log.Warn("Naming the chat failed: " + ex.Message); }
+                MainThread.Post(() =>
+                {
+                    if (_titleCts == cts) _titleCts = null;
+                    if (chatId != _chatId || _titleSource != null || title == null) return;
+                    _chatTitle = title;
+                    _titleSource = "model";
+                    Log.Info("Chat named by the model: " + title);
+                    if (!_session.IsBusy) SaveChat(); // while a request runs, it is saved at its end
+                    PostTitle();
+                });
+            });
+        }
+
+        /// <summary>What the model names the chat from: its first request, the tools used and the answer (null: no answer yet).</summary>
+        private string TitleMaterial()
+        {
+            lock (_eventsLock)
+            {
+                int first = -1, next = _events.Count;
+                for (int i = 0; i < _events.Count; i++)
+                {
+                    if ((string)_events[i]["type"] != "user") continue;
+                    if (first < 0) first = i; else { next = i; break; }
+                }
+                if (first < 0) return null;
+                var steps = _events.Skip(first + 1).Take(next - first - 1).OfType<JObject>().ToList();
+                var answer = steps.Where(e => (string)e["type"] == "assistant_full").Select(e => ((string)e["text"] ?? "").Trim()).LastOrDefault(t => t.Length > 0);
+                if (answer == null) return null;
+                // "/review": what the command does (its prompt is long, the description says it)
+                var request = (string)_events[first]["text"] ?? "";
+                var cmd = Commands.Find(request, _config, out var args);
+                if (cmd != null && !string.IsNullOrWhiteSpace(cmd.Description))
+                    request = $"/{cmd.Name} ({cmd.Description})" + (string.IsNullOrWhiteSpace(args) ? "" : " " + args);
+                var tools = steps.Where(e => (string)e["type"] == "tool_start")
+                    .Select(e => ((string)e["name"] + " " + ((string)e["summary"] ?? "")).Trim()).Distinct().Take(15).ToList();
+                var sb = new StringBuilder();
+                sb.Append("The user's request:\n").Append(Shorten(request, 1500)).Append("\n\n");
+                if (tools.Count > 0) sb.Append("Tools the agent used:\n").Append(string.Join("\n", tools.Select(t => "- " + Shorten(t, 150)))).Append("\n\n");
+                sb.Append("The agent's answer:\n").Append(Shorten(answer, 1500));
+                return sb.ToString();
+            }
+        }
+
+        /// <summary>The user's own name for a chat – the open one (<paramref name="id"/> null) or one in the list; the model never renames it.</summary>
+        private void RenameChat(string id, string title)
+        {
+            title = ChatStore.CleanTitle(title, fromModel: false);
+            bool fromList = !string.IsNullOrEmpty(id);
+            if (title != null)
+            {
+                if (!fromList || id == _chatId)
+                {
+                    try { _titleCts?.Cancel(); } catch (ObjectDisposedException) { }
+                    _chatTitle = title;
+                    _titleSource = "user";
+                    if (!_session.IsBusy) SaveChat(); // while a request runs, it is saved at its end
+                }
+                else if (!ChatStore.Rename(id, title)) Post(new JObject { ["type"] = "error", ["text"] = L.T("Chat not found.") }, false);
+                Log.Info("User renamed a chat");
+            }
+            PostTitle(); // also when the name was empty: the title bar shows the old one again
+            if (fromList) PostChats();
         }
 
         private void PostChats()
@@ -1462,8 +1601,10 @@ namespace PlsqlDevAgent.UI
             lock (_eventsLock) { _events = (JArray)record.Events.DeepClone(); _assistantEvents.Clear(); }
             _chatId = record.Id;
             _chatCreated = record.Created;
+            ResetTitle(record.Title, record.TitleSource);
             _session.Journal = ChangeJournal.For(_chatId);
             Post(new JObject { ["type"] = "replay", ["events"] = record.Events, ["title"] = record.Title }, false);
+            PostTitle();
             UpdateContext();
         }
 
@@ -1992,10 +2133,18 @@ namespace PlsqlDevAgent.UI
             }
             Post(busyMessage, false);
             _ide.SetStatus(busy ? L.T("PL/Pilot is working…") : L.T("PL/Pilot finished."));
-            if (busy) { _busySince = DateTime.UtcNow; return; }
+            if (busy)
+            {
+                _busySince = DateTime.UtcNow;
+                // a naming call still running would hold up the request on a server that answers one at a time: after it
+                var naming = _titleCts;
+                if (naming != null) { try { naming.Cancel(); } catch (ObjectDisposedException) { } _titleTried = false; }
+                return;
+            }
             SaveChat();
             MainThread.Post(UpdateContext);
             MainThread.Post(ProcessQueue); // messages sent meanwhile become the next request
+            MainThread.Post(MaybeNameChat); // after the queue: not while its next request runs
             // the user went on working in the IDE: a longer request's end shows in the taskbar like an approval
             if ((DateTime.UtcNow - _busySince).TotalSeconds >= FlashAfterSeconds)
                 MainThread.Post(() => { if (Visible && !ContainsFocus) { FlashWindow(Handle, true); FinishedFlashes++; } });
