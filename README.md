@@ -244,8 +244,8 @@ not repeated as it is: the model is told and writes the call again.
   what that attempt already changed stays in place (undo it with *Rewind*), and the agent is told so, so it does not
   repeat it blindly.
 - **What a request changed:** a request with two or more changes ends with a list of them – compiled or dropped
-  objects, uncommitted data changes, edited editor windows, files (with *Open* for files that are not open in PL/SQL
-  Developer).
+  objects, data changes (uncommitted, committed or rolled back – uncommitted ones with **Commit** / **Rollback** right
+  in the list), edited editor windows, files (with *Open* for files that are not open in PL/SQL Developer).
 - **Explain as you work** (*Settings → Agent*, off by default): the agent adds a short "Why" to its decisions that are
   not obvious and ends with what is worth knowing about Oracle from the task – for developers who want to understand
   the changes, not only get them. It keeps working on its own; the answers get a little longer.
@@ -448,7 +448,8 @@ Most settings are self-explanatory there; a few worth knowing:
   statement or else from a folder named like a schema), shows the local files in every dossier together with
   whether they are identical to the database version, and `find_object_files` lists them for any object. The first
   time in a chat the agent changes an object that also has local files, PL/Pilot asks you where changes go:
-  *Database*, *Local files* (the agent edits every affected file and does not compile) or *Both*. The choice is
+  *Database*, *Local files only* (the agent edits every affected file and does not change the database at all in that
+  chat – no compile, DDL or DML; if an object has no local file, it tells you which one is missing instead) or *Both*. The choice is
   shown above the input; click it to be asked again. You can also type the answer: a short one ("local", "lokal",
   "beide", "db") counts as that option, a longer one is kept as your instruction for the rest of the chat (the agent
   follows it and the question does not come back with every change). The file tools stay inside the folder: paths
@@ -546,7 +547,7 @@ hashes, licenses) and the parts of Windows it runs on (.NET Framework 4.8 with i
 
 ```powershell
 curl.exe -X POST "https://dtrack.example/api/v1/bom" -H "X-Api-Key: $env:DT_API_KEY" `
-  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.16.0" -F "bom=@dist\PLPilot.cdx.json"
+  -F "autoCreate=true" -F "projectName=PL/Pilot" -F "projectVersion=0.16.1" -F "bom=@dist\PLPilot.cdx.json"
 ```
 
 ### Testing

@@ -316,6 +316,7 @@ namespace PlsqlDevAgent.Agent
                     state.SharedSession = true;
             }
             catch (Exception ex) { Log.Warn("Session check: " + ex.Message); }
+            state.LocalFilesOnly = _ctx.ChangeTarget?.Value == LocalChanges.Local;
             return state;
         }
 
@@ -711,6 +712,7 @@ namespace PlsqlDevAgent.Agent
                     try { open.Add(System.IO.Path.GetFullPath(f)); } catch { }
                 var items = new JArray();
                 bool fileToOpen = false;
+                var pendingTxn = _ide.PendingTransaction;
                 // one entry per file, window or object (compiled three times is one change), in the order of the first change
                 foreach (var g in changes.GroupBy(c => c.Kind == ChangeRecord.File ? "file|" + System.IO.Path.GetFullPath(c.Path)
                                                        : c.Kind == ChangeRecord.Data || c.Kind == ChangeRecord.NotUndoable ? c.Kind + "|" + c.Seq
@@ -731,14 +733,22 @@ namespace PlsqlDevAgent.Agent
                         });
                         continue;
                     }
-                    items.Add(new JObject
+                    var item = new JObject
                     {
                         ["kind"] = first.Kind, ["label"] = first.Label ?? "",
                         ["what"] = first.Kind == ChangeRecord.Editor ? L.T("editor window edited")
                                  : first.Kind == ChangeRecord.Database ? (last.After == null ? L.T("dropped") : first.Before == null ? L.T("created") : L.T("compiled"))
-                                 : first.Kind == ChangeRecord.Data ? L.T("uncommitted")
+                                 : first.Kind == ChangeRecord.Data ? DataState(first.TransactionId, pendingTxn)
                                  : L.T("executed"),
-                    });
+                    };
+                    // still uncommitted: the card offers Commit / Rollback (user report 2026-12-22: "uncommitted" and no way to
+                    // commit – the notice above the input was easy to miss, or the row was wrong because a later DDL had committed)
+                    if (first.Kind == ChangeRecord.Data && first.TransactionId != null)
+                    {
+                        item["txn"] = first.TransactionId;
+                        item["pending"] = first.TransactionId == pendingTxn;
+                    }
+                    items.Add(item);
                 }
                 // a single change is on its card already – unless it is a file to open
                 if (items.Count == 0 || (items.Count < 2 && !fileToOpen)) return;
@@ -747,6 +757,18 @@ namespace PlsqlDevAgent.Agent
                 _ui.FilesChanged(shown);
             }
             catch (Exception ex) { Log.Warn("Listing the changes of the request failed: " + ex.Message); }
+        }
+
+        /// <summary>A data change in the summary: uncommitted while its transaction is open, else how the transaction ended.</summary>
+        internal static string DataState(string transaction, string pendingTransaction)
+        {
+            if (transaction == null || transaction == pendingTransaction) return L.T("uncommitted");
+            switch (ChangeJournal.OutcomeOf(transaction))
+            {
+                case ChangeJournal.RolledBack: return L.T("rolled back");
+                case ChangeJournal.SessionClosed: return L.T("session closed – check");
+                default: return L.T("committed");
+            }
         }
 
         private int DatabaseGeneration { get { lock (_databaseLock) return _databaseGeneration; } }
@@ -923,6 +945,15 @@ namespace PlsqlDevAgent.Agent
                     tools = AvailableTools(guard, planMode);
                     toolSchemas = new JArray(tools.Select(t => ToolTimeouts.Schema(t, Config)));
                     AddNoteToNewestMessage(ModeSwitchNote(planMode));
+                }
+                // the user answered the question before a database change with "local files only" (or reset the choice above
+                // the input) during this request: the database tools go away (come back) from the next turn on
+                else if (guard.LocalFilesOnly != (_ctx.ChangeTarget.Value == LocalChanges.Local))
+                {
+                    guard = CurrentGuard();
+                    tools = AvailableTools(guard, planMode);
+                    toolSchemas = new JArray(tools.Select(t => ToolTimeouts.Schema(t, Config)));
+                    Log.Info(guard.LocalFilesOnly ? "Local files only: database tools are off for this chat" : "Choice reset: database tools are offered again");
                 }
                 await MaybeCompactAsync(ct).ConfigureAwait(false);
 
@@ -1357,7 +1388,7 @@ namespace PlsqlDevAgent.Agent
             " Otherwise get only that missing piece – all of it in one step – and do not read anything you already have.]";
 
         private List<AgentTool> AvailableTools(GuardState guard, bool planMode) => AllTools()
-            .Where(t => !((guard.ReadOnly || planMode) && t.Mutating) && !(guard.SharedSession && t.ChangesDatabase))
+            .Where(t => !((guard.ReadOnly || planMode) && t.Mutating) && !(guard.DatabaseChangesOff && t.ChangesDatabase))
             .Where(t => !t.NeedsWorkspace || Config.HasWorkspace)
             .Where(t => t.Name != LoadSkillTool.ToolName || _hasSkills)
             .Where(t => t.Name != SaveMemoryTool.ToolName || Config.MemoryEnabled)
@@ -1601,10 +1632,12 @@ namespace PlsqlDevAgent.Agent
 
             if (tool == null)
             {
-                var known = AllTools().Any(t => t.Name == call.Name && t.Mutating);
-                var msg = known
-                    ? $"Error: '{call.Name}' is not available now (plan mode, read-only connection, or no database session of its own for database changes). Describe the change instead."
-                    : $"Error: unknown tool '{call.Name}'. Available tools: {string.Join(", ", tools.Select(t => t.Name))}.";
+                var hidden = AllTools().FirstOrDefault(t => t.Name == call.Name && t.Mutating);
+                var msg = hidden == null
+                    ? $"Error: unknown tool '{call.Name}'. Available tools: {string.Join(", ", tools.Select(t => t.Name))}."
+                    : hidden.ChangesDatabase && !_livePlanMode && CurrentGuard() is GuardState g && g.LocalFilesOnly && !g.ReadOnly
+                    ? $"Error: '{call.Name}' is not available now. " + LocalChanges.LocalOnlyRefusal
+                    : $"Error: '{call.Name}' is not available now (plan mode, read-only connection, or no database session of its own for database changes). Describe the change instead.";
                 _ui.ToolEnd(call.Id, false, msg, null);
                 return msg;
             }
@@ -1623,11 +1656,13 @@ namespace PlsqlDevAgent.Agent
                 }
                 // the guard may have changed during the run (connection switched, user locked it)
                 var guard = CurrentGuard();
-                if (guard.ReadOnly || (guard.SharedSession && tool.ChangesDatabase))
+                if (guard.ReadOnly || (guard.DatabaseChangesOff && tool.ChangesDatabase))
                 {
                     var msg = guard.ReadOnly
                         ? $"Error: not executed, the agent is {guard.Describe()}. Explain the change to the user instead."
-                        : $"Error: not executed, the agent is {guard.Describe()}. Explain the change to the user instead (editor and file edits are still possible).";
+                        : guard.SharedSession
+                        ? $"Error: not executed, the agent is {guard.Describe()}. Explain the change to the user instead (editor and file edits are still possible)."
+                        : "Error: not executed. " + LocalChanges.LocalOnlyRefusal;
                     _ui.ToolEnd(call.Id, false, msg, null);
                     return msg;
                 }
@@ -1856,6 +1891,7 @@ namespace PlsqlDevAgent.Agent
             var guard = CurrentGuard();
             if (guard.ReadOnly) return $"the agent is now {guard.Describe()}. Explain the change to the user instead.";
             if (guard.SharedSession && IsDatabaseApproval(request.Category)) return $"the agent is now {guard.Describe()}.";
+            if (guard.LocalFilesOnly && IsDatabaseApproval(request.Category)) return LocalChanges.LocalOnlyRefusal;
             return null;
         }
 

@@ -30,6 +30,9 @@ namespace PlsqlDevAgent.Harness
         /// <summary>The database of the simulated connection (tests switch it, e.g. to a protected one).</summary>
         public static volatile string DatabaseName = "XEPDB1";
 
+        /// <summary>The database object the editor window shows (tests switch it, e.g. to one without local files).</summary>
+        public static volatile string EditorObjectName = "EMP_API";
+
         private IdeContext EditorContext() => new IdeContext
         {
             Connected = true,
@@ -39,7 +42,7 @@ namespace PlsqlDevAgent.Harness
             WindowType = IdeWindowType.Program,
             ObjectType = "PACKAGE BODY",
             ObjectOwner = "SCOTT",
-            ObjectName = "EMP_API",
+            ObjectName = EditorObjectName,
             HasEditor = true,
             CursorLine = 1,
             CursorColumn = 1,
@@ -283,7 +286,8 @@ namespace PlsqlDevAgent.Harness
             // simulated transaction: DML opens one, COMMIT / ROLLBACK / DDL end it (not ALTER SESSION), ROLLBACK TO SAVEPOINT keeps it
             var s = sql.TrimStart().ToUpperInvariant();
             var txn = _transaction;
-            if (s.StartsWith("INSERT") || s.StartsWith("UPDATE") || s.StartsWith("DELETE") || s.StartsWith("MERGE")) txn = txn ?? "1.2.3";
+            // a new id per transaction, like Oracle's local_transaction_id
+            if (s.StartsWith("INSERT") || s.StartsWith("UPDATE") || s.StartsWith("DELETE") || s.StartsWith("MERGE")) txn = txn ?? "1.2." + System.Threading.Interlocked.Increment(ref _transactionSeq);
             else if (s.StartsWith("COMMIT") || (s.StartsWith("ROLLBACK") && !s.Contains(" TO ")) || s.StartsWith("CREATE") || s.StartsWith("DROP") ||
                      (s.StartsWith("ALTER") && !s.StartsWith("ALTER SESSION"))) txn = null;
             if (txn != _transaction) { _transaction = txn; TransactionChanged?.Invoke(); }
@@ -296,6 +300,7 @@ namespace PlsqlDevAgent.Harness
         public bool IsExecutingSql => System.Threading.Volatile.Read(ref _executing) > 0;
         public string SessionSidSerial => "123, 45678";
         private string _transaction;
+        private int _transactionSeq = 2;
         public string PendingTransaction => _transaction;
         public event Action TransactionChanged;
         /// <summary>False simulates the agent sharing PL/SQL Developer's main session with the user's windows.</summary>

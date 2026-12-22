@@ -206,7 +206,7 @@ namespace PlsqlDevAgent.Agent.Tools
         {
             if (PlanMode) return "the agent is in PLAN MODE";
             var guard = Guard?.Invoke();
-            return guard != null && (guard.ReadOnly || guard.SharedSession) ? "the agent is " + guard.Describe() : null;
+            return guard != null && (guard.ReadOnly || guard.DatabaseChangesOff) ? "the agent is " + guard.Describe() : null;
         }
 
         /// <summary>Stores the agent's task list (update_tasks).</summary>

@@ -293,7 +293,8 @@ namespace PlsqlDevAgent.Util
                 "Der Agent hat {0}-mal hintereinander nachgeschlagen, ohne zu einem Ergebnis zu kommen: Er wurde daran erinnert, sich auf die Aufgabe zu konzentrieren.",
             // database or local files
             ["Database"] = "Datenbank",
-            ["Local files"] = "Lokale Dateien",
+            ["Local files only"] = "Nur lokale Dateien",
+            ["Local files only (no database changes)"] = "Nur lokale Dateien (keine Datenbankänderungen)",
             ["Both"] = "Beides",
             ["{0} also exists in local files of the project folder ({1}). Where should the agent make changes in this chat?"] =
                 "{0} gibt es auch in lokalen Dateien des Projektordners ({1}). Wo soll der Agent in diesem Chat Änderungen vornehmen?",
@@ -456,6 +457,9 @@ namespace PlsqlDevAgent.Util
             ["created"] = "angelegt",
             ["compiled"] = "kompiliert",
             ["uncommitted"] = "nicht festgeschrieben",
+            ["committed"] = "festgeschrieben",
+            ["rolled back"] = "zurückgerollt",
+            ["session closed – check"] = "Sitzung geschlossen – bitte prüfen",
             ["executed"] = "ausgeführt",
             ["… and {0} more"] = "… und {0} weitere",
             ["This statement commits the open transaction: its changes can no longer be rolled back or rewound."] =

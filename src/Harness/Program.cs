@@ -794,7 +794,7 @@ namespace PlsqlDevAgent.Harness
                     ask = await Js("(document.querySelector('.approval.question:not(.done)') || {}).innerText || ''");
                 }
                 await Task.Delay(800);
-                await Js("Array.from(document.querySelectorAll('.approval.question:not(.done) button')).find(b => b.innerText === 'Local files').click()");
+                await Js("Array.from(document.querySelectorAll('.approval.question:not(.done) button')).find(b => b.innerText === 'Local files only (no database changes)').click()");
                 await WaitIdle();
                 await Task.Delay(700);
                 var refused = LastToolResult();
@@ -808,6 +808,31 @@ namespace PlsqlDevAgent.Harness
                     LastToolResult().StartsWith("Not done: the user wants changes") && Editor.Text.Contains("list_emps") &&
                     (await Js("document.querySelectorAll('.approval.question:not(.done)').length")) == "0");
                 Check("the choice is noted for the model", MockLlmServer.LastUserContent.Contains("go to: the local files only"));
+
+                // 0.16.1 (user report): after "local files only" no approval for a database change comes up – the database tools are
+                // off for the chat, a call the model still sends is refused, and an object without a local file is left to the user
+                Check("local files only: the database-changing tools are not offered any more",
+                    !OfferedNow("compile_plsql") && !OfferedNow("execute_sql") && !OfferedNow("edit_object_source") && !OfferedNow("recompile_invalid") && OfferedNow("edit_file"));
+                var cardsBefore = await Js("document.querySelectorAll('.approval:not(.question)').length");
+                await SendAndWait("TOOL: execute_sql {\"sql\":\"update emp set sal = sal + 7\"}");
+                var sqlRefused = LastToolResult();
+                Check("local files only: a database statement is refused without an approval card (" + sqlRefused.Substring(0, Math.Min(90, sqlRefused.Length)) + "…)",
+                    sqlRefused.Contains("LOCAL FILES ONLY") && sqlRefused.Contains("tell the user which object's file is missing") &&
+                    !_ide.ExecutedSql.Any(s => s.Contains("sal + 7")) && await Js("document.querySelectorAll('.approval:not(.question)').length") == cardsBefore);
+                MockIde.EditorObjectName = "BONUS_PKG";
+                try
+                {
+                    await SendAndWait("TOOL: edit_editor {\"old_string\":\"list_emps\",\"new_string\":\"list_all_emps\",\"replace_all\":true}");
+                    var noFile = LastToolResult();
+                    Check("local files only: the window of an object without a local file is not changed either, the user is to be told (" +
+                          noFile.Substring(0, Math.Min(70, noFile.Length)) + "…)",
+                        noFile.StartsWith("Not done: SCOTT.BONUS_PKG has no local file") && Editor.Text.Contains("list_emps") && !Editor.Text.Contains("list_all_emps") &&
+                        await Js("document.querySelectorAll('.approval:not(.question)').length") == cardsBefore);
+                }
+                finally { MockIde.EditorObjectName = "EMP_API"; }
+                Check("the system prompt: with local files only the database is not changed, a missing file is left to the user",
+                    MockLlmServer.LastSystemPrompt.Contains("the database is not changed at all in that chat") && MockLlmServer.LastSystemPrompt.Contains("leave it to them"));
+
                 await Js("document.getElementById('targetChip').click()");
                 await Task.Delay(600);
                 await Submit("TOOL: edit_file {\"path\":\"SCOTT/packages/emp_api.pks\",\"old_string\":\"list_emps\",\"new_string\":\"list_emps2\"}");
@@ -824,6 +849,7 @@ namespace PlsqlDevAgent.Harness
                 Check($"after a reset the next change asks again, also when the agent edits a local file first ({ask.Replace("\n", " ")})",
                     ask.Contains("also exists in local files") && LastToolResult().StartsWith("Updated SCOTT\\packages\\emp_api.pks") &&
                     File.ReadAllText(Path.Combine(dir, @"SCOTT\packages\emp_api.pks")).Contains("list_emps2"));
+                Check("after choosing again the database tools are offered again", OfferedNow("compile_plsql") && OfferedNow("execute_sql"));
                 await Js("clearInterval(window.__autoApprove)");
                 await NewChat();
                 Check("a new chat starts without a choice", (await Js("document.getElementById('targetChip').className")).Contains("hidden"));
@@ -3728,6 +3754,47 @@ namespace PlsqlDevAgent.Harness
             await SendAndWait("Answer briefly: done?");
             Check("the model was told about the rollback and the commit",
                 MockLlmServer.LastMessagesJson.Contains("ROLLED BACK") && MockLlmServer.LastMessagesJson.Contains("COMMITTED"));
+
+            // 0.16.1 (user report): the change summary said "uncommitted" with no way to commit there. Its rows follow the transaction,
+            // and while it is open the card offers Commit / Rollback itself
+            const string lastSummary = "[...document.querySelectorAll('.filesum')].pop()";
+            async Task<string> SummaryText() => await Js("(" + lastSummary + " || {}).innerText || ''");
+            async Task<string> SummaryButtons() => await Js("(" + lastSummary + " || document).querySelectorAll('.ftxn button[data-txn]').length");
+            await NewChat();
+            await SendAndWait("TOOL: execute_sql {\"sql\":\"insert into dept values (50, 'QA', 'BERLIN')\"}\nTOOL: execute_sql {\"sql\":\"insert into dept values (60, 'OPS', 'HAMBURG')\"}");
+            var sum = await SummaryText();
+            Check("two inserts: the summary says uncommitted and offers Commit / Rollback (" + sum.Replace("\n", " | ") + ")",
+                sum.Contains("Changes of this request") && sum.Contains("uncommitted") && await SummaryButtons() == "2");
+            var capture2 = _chat.CapturePageAsync(Path.Combine(_autoTestDir, "summary-uncommitted.png"));
+            await Task.WhenAny(capture2, Task.Delay(5000));
+            await Js("window.confirm = () => true; " + lastSummary + ".querySelector('.ftxn button[data-txn=\"commit\"]').click()");
+            await Task.Delay(1500);
+            sum = await SummaryText();
+            Check("Commit in the summary commits the agent session; the rows say committed, the buttons and the notice are gone (" + sum.Replace("\n", " | ") + ")",
+                _ide.ExecutedSql.Last() == "commit" && _ide.PendingTransaction == null && sum.Contains("committed") && !sum.Contains("uncommitted") &&
+                await SummaryButtons() == "0" && await Js("document.getElementById('txn').className") == "txn");
+
+            // an insert that a later DDL statement committed implicitly is not "uncommitted"
+            await SendAndWait("TOOL: execute_sql {\"sql\":\"insert into dept values (70, 'RD', 'MUNICH')\"}\nTOOL: execute_sql {\"sql\":\"create table pda_tmp_x (id number)\"}");
+            sum = await SummaryText();
+            Check("an insert committed by a later DDL statement is listed as committed, without buttons (" + sum.Replace("\n", " | ") + ")",
+                sum.Contains("committed") && !sum.Contains("uncommitted") && await SummaryButtons() == "0");
+
+            // Rollback in the summary
+            await SendAndWait("TOOL: execute_sql {\"sql\":\"insert into dept values (80, 'X', 'Y')\"}\nTOOL: execute_sql {\"sql\":\"insert into dept values (90, 'Z', 'W')\"}");
+            await Js(lastSummary + ".querySelector('.ftxn button[data-txn=\"rollback\"]').click()");
+            await Task.Delay(1500);
+            sum = await SummaryText();
+            Check("Rollback in the summary rolls back; the rows say rolled back (" + sum.Replace("\n", " | ") + ")",
+                _ide.ExecutedSql.Last() == "rollback" && _ide.PendingTransaction == null && sum.Contains("rolled back") && await SummaryButtons() == "0");
+            Check("the first summary of the chat still says committed", (await Js("document.querySelector('.filesum').innerText")).Contains("committed"));
+
+            // the agent's own ROLLBACK (the user asked for it): the rows say rolled back, and the inserts need no rewinding
+            await SendAndWait("TOOL: execute_sql {\"sql\":\"insert into dept values (91, 'A', 'B')\"}\nTOOL: execute_sql {\"sql\":\"insert into dept values (92, 'C', 'D')\"}");
+            await SendAndWait("TOOL: execute_sql {\"sql\":\"rollback\"}");
+            Check("after the agent's ROLLBACK the summary rows say rolled back",
+                (await SummaryText()).Contains("rolled back") && _ide.PendingTransaction == null);
+            await NewChat();
         }
 
         /// <summary>Rewind through the chat UI: "Undo from here" on a step, then back to before the first message with "edit".</summary>

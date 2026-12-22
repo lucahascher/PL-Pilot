@@ -36,6 +36,16 @@ namespace PlsqlDevAgent.Agent
         /// </summary>
         public bool SharedSession;
 
+        /// <summary>
+        /// The user chose "local files only" in this chat (the plug-in's question before changing an object that also has local
+        /// source files): the agent does not change the database at all – no approval card for a database change may come up,
+        /// the user does not expect one (user report 2026-12-22). Set by the agent session.
+        /// </summary>
+        public bool LocalFilesOnly;
+
+        /// <summary>Database-changing tools are not offered (shared session or "local files only").</summary>
+        public bool DatabaseChangesOff => SharedSession || LocalFilesOnly;
+
         private string Matched => string.IsNullOrEmpty(MatchedName) || MatchedName == Connection ? "" : $", matched by the name {MatchedName}";
 
         public string Describe()
@@ -44,6 +54,9 @@ namespace PlsqlDevAgent.Agent
                 return "NOT ALLOWED TO CHANGE THE DATABASE: it has no database session of its own here, its statements would run in the user's " +
                        "PL/SQL Developer session (DDL would commit the user's open transaction). Reading the database and editor and file " +
                        "edits work as usual" + (Mode == GuardMode.ProtectedOverridden ? $"; CAUTION: {Connection} is a protected connection the user unlocked" : "");
+            if (LocalFilesOnly && !ReadOnly)
+                return "LOCAL FILES ONLY – NOT ALLOWED TO CHANGE THE DATABASE in this chat: the user chose that changes go to the local files of " +
+                       "the project folder only (no compile, DDL or DML). Reading the database and file edits work as usual";
             switch (Mode)
             {
                 case GuardMode.ReadOnlySetting: return "READ-ONLY (read-only mode is enabled in the settings)";

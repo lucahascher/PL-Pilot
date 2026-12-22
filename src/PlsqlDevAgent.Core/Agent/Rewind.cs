@@ -63,7 +63,37 @@ namespace PlsqlDevAgent.Agent
         public static void MarkTransactionReverted(string transaction)
         {
             if (transaction == null) return;
+            SetOutcome(transaction, RolledBack);
             foreach (var r in AllJournals(null).SelectMany(j => j.Snapshot()).Where(r => r.TransactionId == transaction)) r.Reverted = true;
+        }
+
+        // How transactions of the agent's session ended, so the end-of-request summary (and its rows already in the chat) can say
+        // "committed" instead of "uncommitted" – user report 2026-12-22: a summary said "uncommitted" with no way to commit.
+        // Set BEFORE the COMMIT / ROLLBACK runs: the "transaction changed" event that the chat reads comes from inside it.
+
+        /// <summary>Outcomes of ended transactions: committed (also implicitly by DDL – the default), rolled back, session closed.</summary>
+        public const string Committed = "committed", RolledBack = "rolledback", SessionClosed = "closed";
+
+        private static readonly ConcurrentDictionary<string, string> Outcomes = new ConcurrentDictionary<string, string>();
+
+        /// <summary>Remembers how the transaction ends / ended (null: forget it, e.g. the COMMIT failed).</summary>
+        public static void SetOutcome(string transaction, string outcome)
+        {
+            if (transaction == null) return;
+            if (outcome == null) { Outcomes.TryRemove(transaction, out _); return; }
+            Outcomes[transaction] = outcome; // only explicit ends are kept (buttons, COMMIT/ROLLBACK statements): a few per IDE session
+        }
+
+        /// <summary>How an ended transaction ended: rolled back, session closed, else committed (COMMIT or DDL).</summary>
+        public static string OutcomeOf(string transaction) =>
+            transaction != null && Outcomes.TryGetValue(transaction, out var o) ? o : Committed;
+
+        /// <summary>The known outcomes (for the chat page; a transaction that is not listed and no longer open was committed).</summary>
+        public static Newtonsoft.Json.Linq.JObject OutcomesJson()
+        {
+            var json = new Newtonsoft.Json.Linq.JObject();
+            foreach (var kv in Outcomes) json[kv.Key] = kv.Value;
+            return json;
         }
 
         private static IEnumerable<ChangeJournal> AllJournals(ChangeJournal extra) =>
@@ -268,8 +298,13 @@ namespace PlsqlDevAgent.Agent
                             if (ctx.Ide.PendingTransaction == null || ctx.Ide.PendingTransaction != r.TransactionId)
                                 throw new IdeException(L.T("already committed (by a COMMIT or a DDL statement afterwards)"));
                             // no savepoint: the statement started the transaction, so everything in it is from here on
+                            if (r.Savepoint == null) ChangeJournal.SetOutcome(r.TransactionId, ChangeJournal.RolledBack);
                             var rollback = ctx.Ide.Execute(r.Savepoint == null ? "rollback" : "rollback to savepoint " + r.Savepoint);
-                            if (!rollback.Ok) throw new IdeException(rollback.ErrorMessage);
+                            if (!rollback.Ok)
+                            {
+                                if (r.Savepoint == null) ChangeJournal.SetOutcome(r.TransactionId, null);
+                                throw new IdeException(rollback.ErrorMessage);
+                            }
                             break;
 
                         case ChangeRecord.Database:
@@ -302,6 +337,7 @@ namespace PlsqlDevAgent.Agent
         {
             var txn = ctx.Ide.PendingTransaction;
             if (txn == null || ChangeJournal.StatementsInTransaction(txn, journal).Count > 0) return;
+            ChangeJournal.SetOutcome(txn, ChangeJournal.RolledBack);
             try { ctx.Ide.Execute("rollback"); }
             catch (Exception ex) { Log.Warn("Ending the empty transaction failed: " + ex.Message); }
         }

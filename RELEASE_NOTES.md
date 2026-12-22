@@ -1,5 +1,37 @@
 # PL/Pilot – Release Notes
 
+## 0.16.1 – 2026-12-22
+
+### Fixed
+
+- **"Local files" still led to database changes.** Before the agent changes an object that also has local source
+  files, PL/Pilot asks whether changes go to the database, the local files or both. After "Local files" the agent
+  could still ask you to approve database changes – for an object without a local file, with `execute_sql` or other
+  database tools – which nobody expects after that answer. The option is now called *Local files only (no database
+  changes)*, and it means exactly that for the rest of the chat: the database-changing tools (`compile_plsql`,
+  `execute_sql`, `edit_object_source`, `recompile_invalid`, `restore_backup`, `run_unit_tests`, `measure_sql` with
+  DML) are no longer offered, a call the model still sends is refused without an approval card, and the window of a
+  database object without a local file is not changed either. If an object that has to change has no local file,
+  the agent tells you which file is missing and leaves it to you (e.g. to get it from version control) – it neither
+  changes the database instead nor creates the file from the database source. Click the chip *Changes: Local files
+  only* above the input to choose again; the database tools come back with the next step.
+- **"Uncommitted" in the change summary, and no way to commit there.** The list at the end of a request ("Changes of
+  this request") showed every data change as *uncommitted* – also when a later DDL statement or a COMMIT had already
+  committed it – and the Commit / Rollback buttons were only in the notice above the input. Now the list shows the real
+  state of each data change: *uncommitted*, *committed*, *rolled back*, or *session closed – check* after a connection
+  change. While changes are uncommitted, the list has its own **Commit** and **Rollback** buttons (with the same
+  confirmation as the notice); after a commit or rollback – in the list, in the notice or by the agent – the rows of
+  every list in the chat change accordingly. A ROLLBACK the agent executes (when you ask for it) now also counts for
+  *Rewind*: those changes need no undoing any more.
+
+### Tested
+
+- Harness: "Local files only" – database tools no longer offered, an `execute_sql` the model still sends refused
+  without an approval card, the window of an object without a local file not changed, the tools offered again after
+  choosing again. Change summary – two inserts listed as uncommitted with Commit / Rollback, Commit and Rollback in
+  the list (rows, buttons and the notice above the input follow), an insert committed by a later CREATE TABLE listed
+  as committed, the agent's own ROLLBACK.
+
 ## 0.16.0 – 2026-12-22
 
 ### New

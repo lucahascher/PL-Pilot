@@ -273,10 +273,23 @@ namespace PlsqlDevAgent.Agent.Tools
         public static string CustomText(string decision) =>
             decision != null && decision.StartsWith(CustomPrefix, StringComparison.Ordinal) ? decision.Substring(CustomPrefix.Length) : null;
 
+        /// <summary>
+        /// What the model is told when it tries to change the database after the user chose "local files only": nothing in the
+        /// database, and an object without a local file is the user's business (user report 2026-12-22: the agent asked for
+        /// database changes after "local files", which nobody expected).
+        /// </summary>
+        public const string LocalOnlyRefusal =
+            "The user chose LOCAL FILES ONLY for changes in this chat: the database is not changed (no compile, DDL or DML) and no " +
+            "approval for a database change is asked. Make code changes with edit_file in the local files of the project folder " +
+            "(find_object_files lists them). If an object that has to change has no local file, do not change the database and do " +
+            "not create that file from the database source yourself: tell the user which object's file is missing – they take care " +
+            "of it (e.g. get it from version control). If the user explicitly wants the database changed, they click the chip " +
+            "\"Changes: Local files only\" (German interface: \"Änderungen: Nur lokale Dateien\") above the input to choose again.";
+
         /// <summary>The decision in words for the model, or null (not decided).</summary>
         public static string Describe(string decision) =>
             decision == Database ? "the database only (local files stay unchanged)"
-            : decision == Local ? "the local files only (not the database)"
+            : decision == Local ? "the local files only – the database is not changed in this chat (no compile, DDL or DML); if an object to change has no local file, tell the user instead of changing the database"
             : decision == Both ? "the database and the local files (keep them identical)"
             : CustomText(decision) is string custom ? $"as the user said in their own words: \"{custom}\""
             : null;
@@ -323,9 +336,15 @@ namespace PlsqlDevAgent.Agent.Tools
             catch (Exception ex)
             {
                 Log.Warn("Local files of the changed units: " + ex.Message);
+                return ctx.ChangeTarget.Value == Local ? (false, "Not done. " + LocalOnlyRefusal) : (true, null);
+            }
+            if (files.Count == 0)
+            {
+                // "local files only" and the object has no local file: not changed behind the user's back in the database or its window
+                if (ctx.ChangeTarget.Value == Local)
+                    return (false, $"Not done: {string.Join(", ", units.Select(u => u.Owner + "." + u.Name).Distinct())} has no local file in the project folder. " + LocalOnlyRefusal);
                 return (true, null);
             }
-            if (files.Count == 0) return (true, null);
 
             var list = string.Join("\n", files.Select(f => "  " + f.Path.Replace('\\', '/') + $" lines {f.StartLine}-{f.EndLine} ({f.Type})"));
             var decision = ctx.ChangeTarget.Value;
@@ -333,7 +352,7 @@ namespace PlsqlDevAgent.Agent.Tools
             {
                 if (ctx.AskUser == null) return (true, null); // helper agents do not change anything anyway
                 var names = string.Join(", ", units.Select(u => u.Name).Distinct());
-                string db = L.T("Database"), local = L.T("Local files"), both = L.T("Both");
+                string db = L.T("Database"), local = L.T("Local files only (no database changes)"), both = L.T("Both");
                 var answer = await ctx.AskUser(
                     L.T("{0} also exists in local files of the project folder ({1}). Where should the agent make changes in this chat?",
                         names, string.Join(", ", files.Select(f => System.IO.Path.GetFileName(f.Path)).Distinct())),
@@ -364,9 +383,7 @@ namespace PlsqlDevAgent.Agent.Tools
                 case Local:
                     return (false, "Not done: the user wants changes of objects that have local source files made in the local files only, " +
                                    "not in the database (their choice in this chat). Make this change with edit_file in every one of these files " +
-                                   $"(read them first with read_file):\n{list}\n" +
-                                   "If the user now explicitly wants the database changed, tell them to click the chip \"Changes: local files\" above " +
-                                   "the input to choose again.");
+                                   $"(read them first with read_file):\n{list}\n" + LocalOnlyRefusal);
                 case Both:
                     return (true, $"The user wants the same change in the local files too (their choice in this chat): also apply it with edit_file to:\n{list}");
                 default:

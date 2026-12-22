@@ -283,6 +283,10 @@ footer { padding: 6px 16px 12px; position: relative; flex: none; }
 .filesum .fwhat { flex: none; color: var(--desc); font-size: 11px; }
 .filesum .fwhat.warn { color: var(--warning); }
 .filesum button { flex: none; }
+/* uncommitted data changes of the request: Commit / Rollback right in the summary */
+.filesum .ftxn { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--widget-border); }
+.filesum .ftxn > .ic { color: var(--warning); }
+.filesum .ftxn .ttext { flex: 1; min-width: 12em; }
 .meter { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--desc); white-space: nowrap; padding: 0 4px; }
 .meter .bar { width: 44px; height: 4px; border-radius: 2px; background: var(--widget-border); overflow: hidden; }
 .meter .bar i { display: block; height: 100%; background: var(--desc); width: 0; }
@@ -806,7 +810,7 @@ const DE = {
   'runs when the request has finished': 'läuft, wenn die Anfrage fertig ist', 'during the run': 'während der Arbeit',
   'Sent while the agent was working: it read the message after its step and went on with it': 'Gesendet, während der Agent arbeitete: Er hat die Nachricht nach seinem Schritt gelesen und damit weitergearbeitet',
   'Preparing the request': 'Bereitet die Anfrage vor', 'Waiting for the model': 'Warten auf das Modell', 'Thinking': 'Denkt nach', 'Writing': 'Schreibt', 'Writing the answer': 'Schreibt die Antwort', 'Lines {0}–{1} selected': 'Zeilen {0}–{1} markiert', 'Line {0} selected': 'Zeile {0} markiert', '1 line selected': '1 Zeile markiert', '{0} lines selected': '{0} Zeilen markiert', 'Left out: the selection is not sent. Click to send it with your next message.': 'Weggelassen: Die Auswahl wird nicht gesendet. Klicken, um sie mit Ihrer nächsten Nachricht zu senden.', 'The selected text goes with your next message. Click to leave it out.': 'Der markierte Text wird mit Ihrer nächsten Nachricht gesendet. Klicken, um ihn wegzulassen.', 'Changed file – not open in PL/SQL Developer': 'Geänderte Datei – nicht in PL/SQL Developer geöffnet', 'Changed files – not open in PL/SQL Developer': 'Geänderte Dateien – nicht in PL/SQL Developer geöffnet', 'new': 'neu', 'Open': 'Öffnen', 'Opened': 'Geöffnet', 'Open in PL/SQL Developer': 'In PL/SQL Developer öffnen', 'Open all': 'Alle öffnen', 'Preparing {0}': 'Bereitet {0} vor', '{0} characters': '{0} Zeichen', 'Waiting for your approval': 'Wartet auf Ihre Zustimmung',
-  'Working': 'Arbeitet', 'tokens': 'Tokens', 'Changes: {0}': 'Änderungen: {0}', 'Objects that also have local files are changed here (your choice in this chat). Click to be asked again.': 'Objekte, die es auch als lokale Dateien gibt, werden hier geändert (Ihre Wahl in diesem Chat). Klicken, um erneut gefragt zu werden.', 'Waiting for your answer': 'Wartet auf Ihre Antwort', 'Other answer…': 'Andere Antwort…', 'Answer: {0}': 'Antwort: {0}', 'step {0}': 'Schritt {0}', 'Esc to stop': 'Esc zum Stoppen',
+  'Working': 'Arbeitet', 'tokens': 'Tokens', 'Changes: {0}': 'Änderungen: {0}', 'Objects that also have local files are changed here (your choice in this chat). With local files only, the agent does not change the database at all. Click to be asked again.': 'Objekte, die es auch als lokale Dateien gibt, werden hier geändert (Ihre Wahl in diesem Chat). Bei „Nur lokale Dateien“ ändert der Agent die Datenbank gar nicht. Klicken, um erneut gefragt zu werden.', 'Waiting for your answer': 'Wartet auf Ihre Antwort', 'Other answer…': 'Andere Antwort…', 'Answer: {0}': 'Antwort: {0}', 'step {0}': 'Schritt {0}', 'Esc to stop': 'Esc zum Stoppen',
   'Worked {0}': 'Gearbeitet: {0}', '1 model turn': '1 Modell-Durchlauf', '{0} model turns': '{0} Modell-Durchläufe', '1 tool call': '1 Tool-Aufruf', '{0} tool calls': '{0} Tool-Aufrufe',
   'Excluded from the chat: the agent ignores this window and does not read or change it. Click to include it again.':
     'Vom Chat ausgeschlossen: Der Agent ignoriert dieses Fenster und liest oder ändert es nicht. Klicken, um es wieder einzubeziehen.',
@@ -946,6 +950,8 @@ const DE = {
     'Nur nötig, wenn Windows dem HTTPS-Zertifikat des Servers nicht vertraut (der Verbindungstest zeigt dann die Fingerabdrücke an): SHA-1- oder SHA-256-Fingerabdruck des Serverzertifikats oder der ausstellenden Zertifizierungsstelle; mehrere durch ; getrennt.',
   'Uncommitted data changes in the agent session ({0} statement(s))': 'Nicht festgeschriebene Datenänderungen in der Sitzung des Agents ({0} Anweisung(en))',
   'Open transaction in the agent session': 'Offene Transaktion in der Sitzung des Agents',
+  'Not committed yet: commit or roll back these data changes of the agent.': 'Noch nicht festgeschrieben: Diese Datenänderungen des Agents festschreiben oder verwerfen.',
+  'committed': 'festgeschrieben', 'rolled back': 'zurückgerollt', 'session closed – check': 'Sitzung geschlossen – bitte prüfen', 'transaction ended': 'Transaktion beendet',
   'Uncommitted changes in the main session of PL/SQL Developer, which the agent uses: commit or roll back there':
     'Nicht festgeschriebene Änderungen in der Hauptsitzung von PL/SQL Developer, die der Agent mitbenutzt: dort festschreiben oder verwerfen',
   'Commit these changes of the agent permanently?': 'Diese Änderungen des Agents dauerhaft festschreiben (Commit)?',
@@ -1447,7 +1453,7 @@ function setTarget(text) {
   const chip = $('targetChip');
   chip.className = 'winchip target' + (targetState ? '' : ' hidden');
   chip.innerHTML = targetState ? icon('newfile') + '<span class="wl">' + esc(t('Changes: {0}', targetState)) + '</span>' + icon('close') : '';
-  chip.title = t('Objects that also have local files are changed here (your choice in this chat). Click to be asked again.');
+  chip.title = t('Objects that also have local files are changed here (your choice in this chat). With local files only, the agent does not change the database at all. Click to be asked again.');
   showWinRow();
 }
 $('targetChip').onclick = () => { setTarget(null); send({ type: 'change_target_reset' }); };
@@ -1546,8 +1552,11 @@ function filesChanged(m) {
   items.forEach(it => {
     if (it.kind === 'more') { card.appendChild(el('div', 'frow', '<span class="fpath">' + esc(it.label) + '</span>')); return; }
     const what = onlyFilesToOpen ? (it.created ? '<span class="ftag">' + esc(t('new')) + '</span>' : '')
-      : '<span class="fwhat' + (it.kind === 'data' ? ' warn' : '') + '">' + esc(it.what || '') + '</span>';
+      : '<span class="fwhat' + (it.kind === 'data' && it.pending !== false ? ' warn' : '') + '">' + esc(it.what || '') + '</span>';
     const row = el('div', 'frow', '<span class="fpath" title="' + esc(it.path || it.label) + '">' + esc(it.label || it.path) + '</span>' + what);
+    // an uncommitted data change follows the agent's transaction (committed / rolled back later); in a saved chat opened
+    // again the transaction may belong to an earlier PL/SQL Developer session, whose outcome is not known here
+    if (it.kind === 'data' && it.pending) { row.dataset.txnrow = it.txn; if (replaying) row.dataset.replayed = '1'; }
     if (it.kind === 'file' && it.open) {
       const b = el('button', 'small', esc(t('Open')));
       b.title = t('Open in PL/SQL Developer');
@@ -1563,7 +1572,45 @@ function filesChanged(m) {
     all.onclick = () => { buttons.forEach(([it, b]) => { if (!b.disabled) openOne(it, b); }); all.disabled = true; };
     card.appendChild(all);
   }
+  // uncommitted data changes: Commit / Rollback right here – the notice above the input is easy to miss (user report 2026-12-22)
+  if (card.querySelector('[data-txnrow]')) card.appendChild(el('div', 'ftxn'));
   append(card);
+  updateTxnRows();
+}
+/**
+ * The data rows of the change summaries follow the agent's transaction: once it has ended they say how (committed, rolled
+ * back, session closed); while it is open their card offers Commit / Rollback (or, in PL/SQL Developer's main session, says
+ * where to do it).
+ */
+function updateTxnRows() {
+  const s = txnState;
+  if (!s) return; // not known yet
+  document.querySelectorAll('.filesum [data-txnrow]').forEach(row => {
+    const id = row.dataset.txnrow;
+    if (s.active && s.id === id) return;
+    // not listed: committed (COMMIT or DDL) – unless the row comes from a saved chat (maybe an earlier IDE session)
+    const how = (s.outcomes || {})[id] || (row.dataset.replayed ? 'ended' : 'committed');
+    const w = row.querySelector('.fwhat');
+    if (w) {
+      w.textContent = t(how === 'rolledback' ? 'rolled back' : how === 'closed' ? 'session closed – check' : how === 'ended' ? 'transaction ended' : 'committed');
+      w.classList.toggle('warn', how === 'closed');
+    }
+    row.removeAttribute('data-txnrow');
+  });
+  document.querySelectorAll('.filesum .ftxn').forEach(box => {
+    if (!box.parentNode.querySelector('[data-txnrow]')) { box.remove(); return; }
+    box.innerHTML = icon('warning') + '<span class="ttext">' + esc(s.own
+      ? t('Not committed yet: commit or roll back these data changes of the agent.')
+      : t('Uncommitted changes in the main session of PL/SQL Developer, which the agent uses: commit or roll back there')) + '</span>' +
+      (s.own ? '<button class="small" data-txn="commit"' + (busy ? ' disabled' : '') + '>Commit</button><button class="small" data-txn="rollback"' + (busy ? ' disabled' : '') + '>Rollback</button>' : '');
+    box.querySelectorAll('button[data-txn]').forEach(b => b.onclick = () => askEndTxn(b.dataset.txn === 'commit'));
+  });
+}
+/** Commit / Rollback button (notice above the input or a change summary): asks first, listing the statements. */
+function askEndTxn(commit) {
+  const list = ((txnState && txnState.statements) || []).join('\n');
+  const q = commit ? t('Commit these changes of the agent permanently?') : t('Roll back (discard) these changes of the agent?');
+  if (confirm(q + (list ? '\n\n' + list : ''))) send({ type: commit ? 'txn_commit' : 'txn_rollback' });
 }
 function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
 /** The model writes the arguments of a tool call: where to (a file, window, object) and how much so far. */
@@ -2100,6 +2147,7 @@ function setBusy(b) {
 let txnState = null;
 function renderTxn(m) {
   if (m) txnState = m;
+  updateTxnRows();
   const box = $('txn'), s = txnState;
   if (!s || !s.active) { box.className = 'txn'; box.innerHTML = ''; box.title = ''; return; }
   const list = (s.statements || []).join('\n');
@@ -2109,11 +2157,7 @@ function renderTxn(m) {
     ? (s.statements && s.statements.length ? t('Uncommitted data changes in the agent session ({0} statement(s))', s.statements.length) : t('Open transaction in the agent session'))
     : t('Uncommitted changes in the main session of PL/SQL Developer, which the agent uses: commit or roll back there')) + '</span>' +
     (s.own ? '<button class="small" data-txn="commit"' + (busy ? ' disabled' : '') + '>Commit</button><button class="small" data-txn="rollback"' + (busy ? ' disabled' : '') + '>Rollback</button>' : '');
-  box.querySelectorAll('button[data-txn]').forEach(b => b.onclick = () => {
-    const commit = b.dataset.txn === 'commit';
-    const q = commit ? t('Commit these changes of the agent permanently?') : t('Roll back (discard) these changes of the agent?');
-    if (confirm(q + (list ? '\n\n' + list : ''))) send({ type: commit ? 'txn_commit' : 'txn_rollback' });
-  });
+  box.querySelectorAll('button[data-txn]').forEach(b => b.onclick = () => askEndTxn(b.dataset.txn === 'commit'));
 }
 let lastUsage = null;
 function setUsage(m) {

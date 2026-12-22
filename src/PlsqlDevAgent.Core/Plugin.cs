@@ -98,6 +98,7 @@ namespace PlsqlDevAgent
         {
             var txn = _ide.UsesOwnSession ? _ide.PendingTransaction : null;
             var statements = ChangeJournal.StatementsInTransaction(txn);
+            ChangeJournal.SetOutcome(txn, ChangeJournal.SessionClosed); // not known whether PL/SQL Developer committed it
             _ide.ResetSession();
             if (IsOpen)
             {

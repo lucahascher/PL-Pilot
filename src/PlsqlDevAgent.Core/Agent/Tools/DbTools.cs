@@ -1329,6 +1329,14 @@ namespace PlsqlDevAgent.Agent.Tools
                 }
             }
 
+            // a COMMIT / ROLLBACK of the agent (the user asked for it): the change summaries in the chat say how the transaction
+            // ended, and rolled-back changes need no rewinding
+            var endedTxn = ctx.Ide.PendingTransaction;
+            bool fullRollback = kw == "ROLLBACK" && !Regex.IsMatch(stripped, @"^ROLLBACK\s+(?:WORK\s+)?TO\b", RegexOptions.IgnoreCase);
+            if (endedTxn != null && (fullRollback || kw == "COMMIT"))
+                ChangeJournal.SetOutcome(endedTxn, fullRollback ? ChangeJournal.RolledBack : ChangeJournal.Committed);
+            else endedTxn = null;
+
             ExecResult res;
             var watch = System.Diagnostics.Stopwatch.StartNew();
             if (IsPlsqlUnit(sql, out var ut, out var uo, out var un))
@@ -1342,6 +1350,11 @@ namespace PlsqlDevAgent.Agent.Tools
             }
             else res = ctx.Ide.Execute(sql);
             var seconds = watch.Elapsed.TotalSeconds;
+            if (endedTxn != null)
+            {
+                if (!res.Ok) ChangeJournal.SetOutcome(endedTxn, null);
+                else if (fullRollback) ChangeJournal.MarkTransactionReverted(endedTxn);
+            }
             if (res.Ok || res.CompiledWithErrors)
             {
                 foreach (var p in pending) Db.AfterChange(ctx, p);

@@ -1210,8 +1210,11 @@ namespace PlsqlDevAgent.UI
             {
                 ["type"] = "txn",
                 ["active"] = txn != null,
+                ["id"] = txn,
                 ["own"] = _ide.UsesOwnSession,
                 ["statements"] = new JArray(ChangeJournal.StatementsInTransaction(txn)),
+                // rows of the change summaries in the chat follow the transaction: committed / rolled back once it has ended
+                ["outcomes"] = ChangeJournal.OutcomesJson(),
             };
         }
 
@@ -1227,8 +1230,9 @@ namespace PlsqlDevAgent.UI
             {
                 try
                 {
+                    ChangeJournal.SetOutcome(txn, commit ? ChangeJournal.Committed : ChangeJournal.RolledBack);
                     var res = _ide.Execute(commit ? "commit" : "rollback");
-                    if (!res.Ok) throw new IdeException(res.ErrorMessage);
+                    if (!res.Ok) { ChangeJournal.SetOutcome(txn, null); throw new IdeException(res.ErrorMessage); }
                     if (!commit) ChangeJournal.MarkTransactionReverted(txn);
                     var list = statements.Count == 0 ? "" : ": " + string.Join("; ", statements);
                     Log.Info((commit ? "User committed" : "User rolled back") + " the agent's transaction " + txn + list);
@@ -2012,7 +2016,7 @@ namespace PlsqlDevAgent.UI
             Post(new JObject
             {
                 ["type"] = "context", ["text"] = ContextText(), ["window"] = WindowJson(),
-                ["target"] = target == null ? null : LocalChanges.CustomText(target) is string custom ? L.T("as you said: \"{0}\"", custom.Length > 40 ? custom.Substring(0, 40) + "…" : custom) : L.T(target == LocalChanges.Database ? "Database" : target == LocalChanges.Local ? "Local files" : "Both"),
+                ["target"] = target == null ? null : LocalChanges.CustomText(target) is string custom ? L.T("as you said: \"{0}\"", custom.Length > 40 ? custom.Substring(0, 40) + "…" : custom) : L.T(target == LocalChanges.Database ? "Database" : target == LocalChanges.Local ? "Local files only" : "Both"),
             }, false);
             Post(GuardJson(), false);
         }
